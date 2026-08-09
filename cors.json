@@ -1,0 +1,21 @@
+[
+  {
+    "origin": [
+      "https://musaagenda.com.br",
+      "https://musaagenda.com",
+      "https://app.musaagenda.com.br",
+      "https://*.musaagenda.com.br",
+      "https://*.vercel.app"
+    ],
+    "method": ["GET", "POST", "PUT", "DELETE"],
+    "maxAgeSeconds": 3600,
+    "responseHeader": [
+      "Content-Type",
+      "Authorization",
+      "x-firebase-storage-version",
+      "x-goog-upload-protocol",
+      "x-goog-upload-command",
+      "x-gupload-uploadid"
+    ]
+  }
+]

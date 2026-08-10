@@ -9,6 +9,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import ServiceSelectionCard from '../components/booking/ServiceSelectionCard';
 import BookingSummary from '../components/booking/BookingSummary';
 import CheckoutFooter from '../components/booking/CheckoutFooter';
+import { usePageSeo } from '../utils/seo';
 
 export default function BookingPage() {
   const { slug } = useParams();
@@ -20,6 +21,12 @@ export default function BookingPage() {
   const [selectedServices, setSelectedServices] = useState([]); // Array de { service, professionalId }
   const [team, setTeam] = useState([]);
   const [loading, setLoading] = useState(true);
+
+  usePageSeo({
+    title: establishment && establishment !== 'not_found' ? `${establishment.nome || 'Estética'} — Agendamento` : 'Agendamento',
+    description: establishment?.descricao || 'Agende seu horário online de forma rápida e simples.',
+    image: establishment?.logo_url || establishment?.photoURL || undefined
+  });
 
   // Helper para verificar se um serviço está selecionado e quem é o profissional
   const getSelectedInfo = (serviceId) => selectedServices.find(s => s.service.id === serviceId);

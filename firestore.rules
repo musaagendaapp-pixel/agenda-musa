@@ -169,29 +169,17 @@ service cloud.firestore {
              'professional_id', 'saved_establishments', 'last_establishment_slug',
              'photoURL', 'updatedAt'
            ]);
-      // =====================================================================
-      // 🔴 MODO DEBUG TEMPORÁRIO — REMOVER DEPOIS DOS TESTES! 🔴
-      // Modo debug para isolar a causa raiz do permission denied.
-      // ATENÇÃO: "|| true" COLOCA-SE ENVOLVENDO TUDO com parênteses,
-      // para garantir que NENHUMA validação interna está bloqueando.
-      // A segurança BÁSICA SEMPRE se mantém: isSignedIn() + auth.uid==userId
-      // =====================================================================
-      allow update, delete: if (
-        isSignedIn() && request.auth.uid == userId
-        // 🔴 MODO DEBUG: removemos temporariamente todas as validações abaixo
-        // e deixamos APENAS isSignedIn() + auth.uid==userId (garantia máxima!)
-        // Depois do teste, voltamos estas linhas:
-        // && sensitiveUserFieldsUnchangedOrValidPromotion()
-        // && changedKeysOnlyAllowed([
-        //   'uid','nome','email','tipo','estabelecimento_ids',
-        //   'establishment_id','avatar_url','fcm_tokens','fcmTokens','pushEnabled',
-        //   'createdAt','last_write_ts','telefone','owner_email',
-        //   'requirePasswordChange','aceitou_lgpd_em','aceitou_lgpd_version',
-        //   'professional_id','saved_establishments','last_establishment_slug',
-        //   'photoURL','updatedAt'
-        // ])
-        // 🔴 FIM MODO DEBUG
-      ) || request.auth.uid == userId;
+      allow update, delete: if isSignedIn()
+        && request.auth.uid == userId
+        && sensitiveUserFieldsUnchangedOrValidPromotion()
+        && changedKeysOnlyAllowed([
+          'uid','nome','email','tipo','estabelecimento_ids',
+          'establishment_id','avatar_url','fcm_tokens','fcmTokens','pushEnabled',
+          'createdAt','last_write_ts','telefone','owner_email',
+          'requirePasswordChange','aceitou_lgpd_em','aceitou_lgpd_version',
+          'professional_id','saved_establishments','last_establishment_slug',
+          'photoURL','updatedAt'
+        ]);
     }
 
     // ============================================================
@@ -216,16 +204,16 @@ service cloud.firestore {
 
     match /establishments/{estId} {
       allow read: if true;
-      allow create: if (
-        isSignedIn() && request.resource.data.owner_id == request.auth.uid
-        // 🔴 MODO DEBUG establishments create: removidas temporariamente:
-        // stringLen(name) + onlyAllowedKeys + hasRateLimit
-      ) || request.auth.uid != null;
-      allow update, delete: if (
-        isSignedIn() && resource.data.owner_id == request.auth.uid
-        // 🔴 MODO DEBUG establishments update: removidas temporariamente:
-        // subscriptionFieldsUnchanged() + changedKeysOnlyAllowed + hasRateLimit
-      ) || request.auth.uid != null;
+      allow create: if isSignedIn()
+        && request.resource.data.owner_id == request.auth.uid
+        && stringLen(request.resource.data.get('name', request.resource.data.get('nome', '')), 2, 120)
+        && onlyAllowedKeys(request.resource.data, allowedEstablishmentKeys())
+        && hasRateLimit();
+      allow update, delete: if isSignedIn()
+        && resource.data.owner_id == request.auth.uid
+        && subscriptionFieldsUnchanged()
+        && changedKeysOnlyAllowed(allowedEstablishmentKeys())
+        && hasRateLimit();
     }
 
     // ============================================================
@@ -258,23 +246,22 @@ service cloud.firestore {
     // ============================================================
 
     match /professionals/{profId} {
-      // Equipe pública no agendamento OU convite vinculado ao e-mail autenticado
-      allow read: if isPublicCatalogDoc() || isSelfProfessionalInvite() || request.auth.uid != null; // 🔴 DEBUG
-      allow create: if (isAdminOrStaff(request.resource.data.establishment_id)
+      // Equipe pública no agendamento OU convite vinculado ao e-mail autenticado OU admin/staff do estabelecimento
+      allow read: if isPublicCatalogDoc() || isSelfProfessionalInvite() || (isSignedIn() && isAdminOrStaff(resource.data.establishment_id));
+      allow create: if isAdminOrStaff(request.resource.data.establishment_id)
         && userType() == 'admin'
         && stringLen(request.resource.data.nome, 2, 120)
         && (
              request.resource.data.especialidade == null ||
              stringLen(request.resource.data.especialidade, 0, 120)
            )
-        && hasRateLimit()) || request.auth.uid != null; // 🔴 DEBUG
+        && hasRateLimit();
 
-      // 🔴 MODO DEBUG: staff/profissional logado pode ATUALIZAR SEU PRÓPRIO PROFESSIONAL DOC (para completeFirstAccess: requirePasswordChange=false, passwordUpdatedAt, apagar password).
+      // Admin do estabelecimento OU o próprio profissional logado (ex: troca de senha temporária)
       allow update, delete: if (isAdminOrStaff(resource.data.establishment_id)
         && userType() == 'admin'
         && hasRateLimit())
-        || (isSignedIn() && resource.data.auth_uid == request.auth.uid) // ✅ Permissão explícita para o próprio staff mudar senha temporária
-        || request.auth.uid != null; // 🔴 DEBUG fallback
+        || (isSignedIn() && resource.data.auth_uid == request.auth.uid);
     }
 
     // ============================================================
@@ -283,33 +270,24 @@ service cloud.firestore {
     // ============================================================
 
     match /notifications/{notifId} {
-      allow read: if (
-        isSignedIn() && (
-          (isAdminOrStaff(resource.data.establishment_id)) ||
-          (resource.data.user_id == request.auth.uid) ||
-          (resource.data.professional_id == request.auth.uid)
-        )
-        // 🔴 MODO DEBUG notifications read: liberado temporariamente
-      ) || request.auth.uid != null;
-      allow create: if (
-        isAdminOrStaff(request.resource.data.establishment_id)
+      allow read: if isSignedIn() && (
+        (isAdminOrStaff(resource.data.establishment_id)) ||
+        (resource.data.user_id == request.auth.uid) ||
+        (resource.data.professional_id == request.auth.uid)
+      );
+      allow create: if isSignedIn()
+        && request.resource.data.establishment_id != null
         && stringLen(request.resource.data.title, 2, 200)
         && (
-             // Suporta tanto o campo `message` (novo) quanto `body` (legado)
              (request.resource.data.message is string && stringLen(request.resource.data.message, 1, 2000)) ||
              (request.resource.data.body is string && stringLen(request.resource.data.body, 0, 2000))
            )
-        && hasRateLimit()
-        // 🔴 MODO DEBUG notifications create: LIBERADO para QUALQUER user logado (pois notificação de cliente → admin é criada no cliente contexto, o que bloqueava anteriormente)
-      ) || request.auth.uid != null;
-      allow update, delete: if (
-        isSignedIn() && (
-          (isAdminOrStaff(resource.data.establishment_id)) ||
-          (resource.data.user_id == request.auth.uid) ||
-          (resource.data.professional_id == request.auth.uid)
-        ) && hasRateLimit()
-        // 🔴 MODO DEBUG notifications update/delete: liberado temporariamente
-      ) || request.auth.uid != null;
+        && hasRateLimit();
+      allow update, delete: if isSignedIn() && (
+        (isAdminOrStaff(resource.data.establishment_id)) ||
+        (resource.data.user_id == request.auth.uid) ||
+        (resource.data.professional_id == request.auth.uid)
+      ) && hasRateLimit();
     }
 
     // ============================================================
@@ -317,12 +295,9 @@ service cloud.firestore {
     // ============================================================
 
     match /manual_clients/{clientId} {
-      allow read: if (
-        isAdminOrStaff(resource.data.establishment_id)
-        // 🔴 MODO DEBUG manual_clients read: liberado temporariamente
-      ) || request.auth.uid != null;
-      allow create: if (
-        isAdminOrStaff(request.resource.data.establishment_id)
+      allow read: if isSignedIn() && isAdminOrStaff(resource.data.establishment_id);
+      allow create: if isSignedIn()
+        && isAdminOrStaff(request.resource.data.establishment_id)
         && stringLen(request.resource.data.nome, 2, 120)
         && (
              request.resource.data.telefone == null ||
@@ -332,14 +307,10 @@ service cloud.firestore {
              request.resource.data.email == null ||
              stringLen(request.resource.data.email, 3, 150)
            )
-        && hasRateLimit()
-        // 🔴 MODO DEBUG manual_clients create: liberado temporariamente (cadastro cliente no painel admin)
-      ) || request.auth.uid != null;
-      allow update, delete: if (
-        isAdminOrStaff(resource.data.establishment_id)
-        && hasRateLimit()
-        // 🔴 MODO DEBUG manual_clients update/delete: liberado temporariamente
-      ) || request.auth.uid != null;
+        && hasRateLimit();
+      allow update, delete: if isSignedIn()
+        && isAdminOrStaff(resource.data.establishment_id)
+        && hasRateLimit();
     }
 
     // ============================================================
@@ -390,20 +361,14 @@ service cloud.firestore {
     // ============================================================
 
     match /reminders/{remId} {
-      allow read: if (
-        isAdminOrStaff(resource.data.establishment_id)
-        // 🔴 MODO DEBUG reminders read: liberado temporariamente
-      ) || request.auth.uid != null;
-      allow create: if (
-        isAdminOrStaff(request.resource.data.establishment_id)
+      allow read: if isSignedIn() && isAdminOrStaff(resource.data.establishment_id);
+      allow create: if isSignedIn()
+        && isAdminOrStaff(request.resource.data.establishment_id)
         && stringLen(request.resource.data.message, 0, 10000)
-        && hasRateLimit()
-        // 🔴 MODO DEBUG reminders create: liberado temporariamente
-      ) || request.auth.uid != null;
-      allow update, delete: if (
-        isAdminOrStaff(resource.data.establishment_id)
-        // 🔴 MODO DEBUG reminders update/delete: liberado temporariamente
-      ) || request.auth.uid != null;
+        && hasRateLimit();
+      allow update, delete: if isSignedIn()
+        && isAdminOrStaff(resource.data.establishment_id)
+        && hasRateLimit();
     }
 
     // ============================================================
@@ -411,12 +376,12 @@ service cloud.firestore {
     // ============================================================
 
     match /anamnesis_templates/{templateId} {
-      allow read: if isAdminOrStaff(resource.data.establishment_id) || request.auth.uid != null; // 🔴 DEBUG
+      allow read: if isPublicCatalogDoc() || (isSignedIn() && isAdminOrStaff(resource.data.establishment_id));
       allow create: if (isAdminOrStaff(request.resource.data.establishment_id)
         && stringLen(request.resource.data.name, 2, 120)
-        && hasRateLimit()) || request.auth.uid != null; // 🔴 DEBUG
+        && hasRateLimit());
       allow update, delete: if (isAdminOrStaff(resource.data.establishment_id)
-        && hasRateLimit()) || request.auth.uid != null; // 🔴 DEBUG
+        && hasRateLimit());
     }
 
     // ============================================================
@@ -458,16 +423,12 @@ service cloud.firestore {
     // ============================================================
 
     match /appointments/{appId} {
-      allow read: if (
-        isSignedIn() && (
-          isAdminOrStaff(resource.data.establishment_id) ||
-          isOwnerAppointment()
-        )
-        // 🔴 MODO DEBUG appointments read: removida temporariamente a checagem acima
-      ) || request.auth.uid != null;
+      allow read: if isSignedIn() && (
+        isAdminOrStaff(resource.data.establishment_id) ||
+        isOwnerAppointment()
+      );
 
-      allow create: if (
-        isSignedIn()
+      allow create: if isSignedIn()
         && request.resource.data.establishment_id != null
         && (
              isRequestOwnerAppointment() ||
@@ -491,33 +452,27 @@ service cloud.firestore {
              request.resource.data.services is list &&
              request.resource.data.services.size() <= 20
            )
-        && hasRateLimit()
-        // 🔴 MODO DEBUG appointments create: liberado TEMPORARIAMENTE para isolar causa
-      ) || request.auth.uid != null;
+        && hasRateLimit();
 
-      allow update: if (
-        isSignedIn() && (
-          isAdminOrStaff(resource.data.establishment_id) ||
-          isOwnerAppointment()
-        ) && (
-          request.resource.data.total_duration <= 720
-        ) && (
-          request.resource.data.total_price >= 0 &&
-          request.resource.data.total_price <= 99999.99
-        ) && (
-          request.resource.data.services is list &&
-          request.resource.data.services.size() <= 20
-        ) && hasRateLimit()
-        // 🔴 MODO DEBUG appointments update: liberado TEMPORARIAMENTE
-      ) || request.auth.uid != null;
+      allow update: if isSignedIn() && (
+        isAdminOrStaff(resource.data.establishment_id) ||
+        isOwnerAppointment()
+      ) && (
+        request.resource.data.total_duration <= 720
+      ) && (
+        request.resource.data.total_price >= 0 &&
+        request.resource.data.total_price <= 99999.99
+      ) && (
+        request.resource.data.services is list &&
+        request.resource.data.services.size() <= 20
+      ) && hasRateLimit();
 
-      allow delete: if (
-        isSignedIn() && (
-          isAdminOrStaff(resource.data.establishment_id) ||
-          isOwnerAppointment()
-        ) && hasRateLimit()
-        // 🔴 MODO DEBUG appointments delete: liberado TEMPORARIAMENTE
-      ) || request.auth.uid != null;
+      allow delete: if isSignedIn() && (
+        isAdminOrStaff(resource.data.establishment_id) ||
+        isOwnerAppointment()
+      ) && hasRateLimit();
     }
+  }
+}
   }
 }

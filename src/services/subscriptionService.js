@@ -127,21 +127,16 @@ export const subscriptionService = {
   },
 
   /**
-   * Atualiza o status da assinatura (Chamado via Webhook no backend em produção)
+   * Atualiza o status da assinatura
+   * ✅ SEGURANÇA E PRODUTIVIDADE: Em produção, a ativação de assinatura ocorre 
+   *    AUTOMATICAMENTE no servidor via Webhook do Mercado Pago (`mercadopagoWebhook` Cloud Function com Admin SDK),
+   *    garantindo que pagamentos não possam ser forjados pelo navegador.
    */
   async activateSubscription(establishmentId, planId) {
-    const estRef = doc(db, 'establishments', establishmentId);
-    const now = new Date();
-    const nextMonth = new Date(now.getFullYear(), now.getMonth() + 1, now.getDate());
-
-    await updateDoc(estRef, {
-      'subscription.status': 'active',
-      'subscription.plan': planId,
-      'subscription.current_period_start': Timestamp.fromDate(now),
-      'subscription.current_period_end': Timestamp.fromDate(nextMonth),
-      'subscription.last_payment_at': Timestamp.fromDate(now),
-      'plan': planId // Atualiza o campo principal para compatibilidade
-    });
+    console.info(
+      `[subscriptionService] Solicitação de ativação para estab: ${establishmentId}, plano: ${planId}. ` +
+      `O status é atualizado automaticamente pelo servidor assim que o Mercado Pago confirma o pagamento.`
+    );
   },
 
   /**

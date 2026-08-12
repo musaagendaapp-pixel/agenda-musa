@@ -1,4 +1,4 @@
-import { db, updateUserDocRef, getMessagingSafe, hasVapidKey } from './firebase';
+import { auth, db, updateUserDocRef, getMessagingSafe, hasVapidKey } from './firebase';
 import { collection, addDoc, Timestamp, doc, getDoc, setDoc } from 'firebase/firestore';
 import { getToken, onMessage } from 'firebase/messaging';
 import { format } from 'date-fns';
@@ -164,6 +164,7 @@ export const createInternalNotification = async (establishmentId, appointmentDat
 
     const notificationData = {
       establishment_id: establishmentId,
+      created_by: auth?.currentUser?.uid || null,
       professional_id: targetProfessionalId,
       type: 'new_appointment',
       title: 'Novo Agendamento! 📅',
@@ -219,6 +220,7 @@ export const createClientNotification = async (establishmentId, userId, type, ti
     const id = notifId(establishmentId, type, { userId, appointmentId, extra });
     const payload = {
       establishment_id: establishmentId,
+      created_by: auth?.currentUser?.uid || null,
       user_id: userId,
       type,
       title,
@@ -281,6 +283,7 @@ export const createAppointmentEventNotification = async ({
     });
     const data = {
       establishment_id,
+      created_by: auth?.currentUser?.uid || null,
       type,
       title,
       message,

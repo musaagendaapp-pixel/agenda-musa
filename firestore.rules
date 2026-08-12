@@ -275,7 +275,12 @@ service cloud.firestore {
         (resource.data.user_id == request.auth.uid) ||
         (resource.data.professional_id == request.auth.uid)
       );
+      // Somente a equipe do estabelecimento pode disparar notificações pelo
+      // cliente. Notificações de um novo agendamento são criadas no backend,
+      // com Admin SDK, para impedir spam por clientes autenticados.
       allow create: if isSignedIn()
+        && isAdminOrStaff(request.resource.data.establishment_id)
+        && request.resource.data.created_by == request.auth.uid
         && request.resource.data.establishment_id != null
         && stringLen(request.resource.data.title, 2, 200)
         && (
@@ -428,35 +433,17 @@ service cloud.firestore {
         isOwnerAppointment()
       );
 
-      allow create: if isSignedIn()
-        && request.resource.data.establishment_id != null
-        && (
-             isRequestOwnerAppointment() ||
-             isAdminOrStaff(request.resource.data.establishment_id)
-           )
-        && isTimestamp(request.resource.data.start_time)
-        && isTimestamp(request.resource.data.end_time)
-        && isNonNegativeNumber(request.resource.data.total_duration)
-        && request.resource.data.total_duration <= 720
-        && isNonNegativeNumber(request.resource.data.total_price)
-        && request.resource.data.total_price <= 99999.99
-        && (
-             request.resource.data.user_nome == null ||
-             stringLen(request.resource.data.user_nome, 2, 120)
-           )
-        && (
-             request.resource.data.user_telefone == null ||
-             stringLen(request.resource.data.user_telefone, 7, 30)
-           )
-        && (
-             request.resource.data.services is list &&
-             request.resource.data.services.size() <= 20
-           )
-        && hasRateLimit();
+      // A criação passa exclusivamente pela Cloud Function, que valida o
+      // conflito dentro de uma transação do servidor.
+      allow create: if false;
 
       allow update: if isSignedIn() && (
         isAdminOrStaff(resource.data.establishment_id) ||
-        isOwnerAppointment()
+        (
+          isOwnerAppointment()
+          && request.resource.data.status == 'cancelled'
+          && changedKeysOnlyAllowed(['status', 'cancelled_at', 'cancelled_by', 'cancelled_via'])
+        )
       ) && (
         request.resource.data.total_duration <= 720
       ) && (
@@ -472,7 +459,5 @@ service cloud.firestore {
         isOwnerAppointment()
       ) && hasRateLimit();
     }
-  }
-}
   }
 }

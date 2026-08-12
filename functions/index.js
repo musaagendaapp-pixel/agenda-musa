@@ -26,10 +26,9 @@ function escapeHtml(str) {
     .replace(/'/g, "&#39;");
 }
 
-function generateTemporaryPassword(name) {
-  const randomNum = Math.floor(100 + Math.random() * 900);
-  const firstLetter = (name || "M").charAt(0).toUpperCase();
-  return `Musa@${firstLetter}${randomNum}`;
+function generateTemporaryPassword() {
+  // 20 caracteres criptograficamente aleatórios, compatíveis com Firebase Auth.
+  return crypto.randomBytes(15).toString("base64url") + "Aa1!";
 }
 
 async function getCallerUserDataOrThrow(context) {
@@ -53,23 +52,173 @@ function assertIsAdmin(callerData) {
   }
 }
 
+function asDate(value) {
+  if (!value) return null;
+  if (value instanceof Date) return Number.isNaN(value.getTime()) ? null : value;
+  if (typeof value.toDate === "function") return value.toDate();
+  if (typeof value === "object" && typeof value.seconds === "number") return new Date(value.seconds * 1000);
+  const parsed = new Date(value);
+  return Number.isNaN(parsed.getTime()) ? null : parsed;
+}
+
+function appointmentSlots(appointment) {
+  const start = asDate(appointment.start_time || appointment.data_hora);
+  if (!start) return [];
+  const services = Array.isArray(appointment.services) && appointment.services.length ? appointment.services : [appointment];
+  let offset = 0;
+  return services.map((service) => {
+    const duration = Number(service.duracao || service.duration || appointment.total_duration || appointment.duration || 30);
+    const slotStart = new Date(start.getTime() + offset * 60000);
+    offset += duration;
+    return {
+      professionalId: String(service.professional_id || appointment.professional_id || "owner"),
+      start: slotStart,
+      end: new Date(slotStart.getTime() + duration * 60000),
+    };
+  });
+}
+
+// Reserva de agenda autoritativa. A consulta dos agendamentos e a escrita são
+// realizadas na MESMA transação do Admin SDK, evitando dupla marcação.
+exports.createAppointmentCallable = onCall({ region: "southamerica-east1" }, async (request) => {
+  const caller = await getCallerUserDataOrThrow(request);
+  const input = request.data?.appointmentData || {};
+  const establishmentId = String(input.establishment_id || "");
+  const start = asDate(input.data_hora || input.start_time);
+  const services = Array.isArray(input.services) ? input.services : [];
+
+  if (!establishmentId || !start || services.length === 0 || services.length > 20) {
+    throw new HttpsError("invalid-argument", "Dados de agendamento inválidos.");
+  }
+
+  const estRef = admin.firestore().collection("establishments").doc(establishmentId);
+  const isTeam = (caller.tipo === "admin" || caller.tipo === "staff") && caller.establishment_id === establishmentId;
+  const isClient = caller.tipo === "cliente" || caller.tipo === "client";
+  if (!isClient && !isTeam) {
+    throw new HttpsError("permission-denied", "Sem permissão para criar agendamento neste estabelecimento.");
+  }
+
+  const result = await admin.firestore().runTransaction(async (transaction) => {
+    const estSnap = await transaction.get(estRef);
+    if (!estSnap.exists) throw new HttpsError("not-found", "Estabelecimento não encontrado.");
+    const establishment = estSnap.data();
+    const bufferMinutes = Number(establishment.settings?.buffer_time || 0);
+
+    // Nunca confiar em duração, preço, nome ou profissional recebidos do browser.
+    // Cada serviço é reconstruído a partir do catálogo do próprio estabelecimento.
+    let offset = 0;
+    const canonicalServices = [];
+    for (const selected of services) {
+      const serviceId = String(selected?.service_id || selected?.id || "");
+      if (!serviceId) throw new HttpsError("invalid-argument", "Serviço inválido.");
+      const serviceSnap = await transaction.get(admin.firestore().collection("services").doc(serviceId));
+      if (!serviceSnap.exists) throw new HttpsError("not-found", "Serviço não encontrado.");
+      const service = serviceSnap.data();
+      if (service.establishment_id !== establishmentId || service.active === false) {
+        throw new HttpsError("permission-denied", "Serviço indisponível para este estabelecimento.");
+      }
+      const duration = Number(service.duracao || service.duration || 0);
+      const price = Number(service.preco || service.price || 0);
+      if (!Number.isFinite(duration) || duration <= 0 || duration > 720 || !Number.isFinite(price) || price < 0) {
+        throw new HttpsError("failed-precondition", "Serviço com configuração inválida.");
+      }
+      const professionalId = String(selected?.professional_id || input.professional_id || "owner");
+      let professionalName = establishment.professionalName || "Profissional";
+      if (professionalId !== "owner") {
+        const professionalSnap = await transaction.get(admin.firestore().collection("professionals").doc(professionalId));
+        if (!professionalSnap.exists || professionalSnap.data().establishment_id !== establishmentId || professionalSnap.data().active === false) {
+          throw new HttpsError("permission-denied", "Profissional indisponível.");
+        }
+        professionalName = professionalSnap.data().nome || professionalName;
+      }
+      const slotStart = new Date(start.getTime() + offset * 60000);
+      offset += duration;
+      canonicalServices.push({
+        service_id: serviceId, id: serviceId, nome: service.nome || "Serviço",
+        duracao: duration, preco: price, professional_id: professionalId,
+        professional_nome: professionalName, start_time: admin.firestore.Timestamp.fromDate(slotStart),
+        end_time: admin.firestore.Timestamp.fromDate(new Date(slotStart.getTime() + duration * 60000)),
+      });
+    }
+    const totalDuration = offset;
+    const totalPrice = canonicalServices.reduce((sum, service) => sum + service.preco, 0);
+    if (totalDuration > 720 || totalPrice > 99999.99) throw new HttpsError("invalid-argument", "Agendamento excede os limites permitidos.");
+    const dayStart = new Date(start); dayStart.setHours(0, 0, 0, 0);
+    const dayEnd = new Date(start); dayEnd.setHours(23, 59, 59, 999);
+    const conflictQuery = admin.firestore().collection("appointments")
+      .where("establishment_id", "==", establishmentId)
+      .where("start_time", ">=", admin.firestore.Timestamp.fromDate(dayStart))
+      .where("start_time", "<=", admin.firestore.Timestamp.fromDate(dayEnd));
+    const existing = await transaction.get(conflictQuery);
+    const candidate = appointmentSlots({ services: canonicalServices, data_hora: start, total_duration: totalDuration });
+    const blockedStatuses = new Set(["scheduled", "confirmed", "completed", "pending", "active", "ativo", "confirmado", "manual"]);
+
+    for (const existingDoc of existing.docs) {
+      const existingData = existingDoc.data();
+      if (!blockedStatuses.has(String(existingData.status || "scheduled").toLowerCase())) continue;
+      for (const nextSlot of candidate) for (const busySlot of appointmentSlots(existingData)) {
+        const busyEnd = new Date(busySlot.end.getTime() + bufferMinutes * 60000);
+        if (nextSlot.professionalId === busySlot.professionalId && nextSlot.start < busyEnd && nextSlot.end > busySlot.start) {
+          throw new HttpsError("aborted", "Este horário acabou de ser preenchido por outra pessoa.", { code: "slot-taken" });
+        }
+      }
+    }
+
+    const appointmentRef = admin.firestore().collection("appointments").doc();
+    const end = new Date(start.getTime() + totalDuration * 60000);
+    const isManual = isTeam && input.user_id === "manual";
+    const clientName = isTeam ? String(input.user_nome || "Cliente").slice(0, 120) : String(caller.nome || "Cliente").slice(0, 120);
+    const clientPhone = isTeam ? String(input.user_telefone || "").slice(0, 30) : String(caller.telefone || "").slice(0, 30);
+    transaction.create(appointmentRef, {
+      establishment_id: establishmentId,
+      establishment_name: establishment.nome || input.establishment_name || "",
+      user_id: isManual ? "manual" : (isTeam ? String(input.user_id || "manual") : caller.uid),
+      user_nome: clientName,
+      user_email: isTeam ? String(input.user_email || "") : String(caller.email || ""),
+      user_telefone: clientPhone,
+      services: canonicalServices,
+      itinerary: canonicalServices,
+      service_id: canonicalServices[0].service_id,
+      service_nome: canonicalServices.map(service => service.nome).join(", "),
+      professional_id: canonicalServices[0].professional_id,
+      professional_nome: canonicalServices[0].professional_nome,
+      observacoes: String(input.observacoes || "").slice(0, 2000),
+      user_lgpd_consent: input.user_lgpd_consent === true,
+      user_lgpd_consent_em: input.user_lgpd_consent_em ? String(input.user_lgpd_consent_em).slice(0, 80) : null,
+      user_lgpd_consent_version: Number(input.user_lgpd_consent_version || 0) || null,
+      user_lgpd_consent_source: input.user_lgpd_consent_source ? String(input.user_lgpd_consent_source).slice(0, 120) : null,
+      start_time: admin.firestore.Timestamp.fromDate(start),
+      end_time: admin.firestore.Timestamp.fromDate(end),
+      data_hora: admin.firestore.Timestamp.fromDate(start),
+      total_duration: totalDuration,
+      duration: totalDuration,
+      total_price: totalPrice,
+      preco: totalPrice,
+      status: isTeam && input.status ? String(input.status) : "scheduled",
+      tipo: isManual ? "manual" : "online",
+      createdAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+    return appointmentRef.id;
+  });
+
+  return { appointmentId: result };
+});
+
 // ============================================================
 // A1: Validação de assinatura do webhook Mercado Pago
 // Documentação Mercado Pago: header x-signature = "ts=<ts>,v1=<hash>"
-// Manifesto para hash SHA-256: <manifest> = id;ts;secret
+// O Mercado Pago usa HMAC-SHA256 com a chave secreta do webhook, não o
+// access token da API. Manifesto: id:<id>;request-id:<id>;ts:<ts>;
 // ============================================================
 
 function validateMercadoPagoSignature(req) {
-  const accessToken = process.env.MP_SECRET_ACCESS_TOKEN;
+  const webhookSecret = process.env.MP_WEBHOOK_SECRET;
   const signatureHeader = req.headers["x-signature"] || req.headers["X-Signature"];
   const requestId = req.headers["x-request-id"] || req.headers["X-Request-Id"];
 
-  if (!signatureHeader || !accessToken) {
-    logger.warn(
-      "[MP Webhook A1] x-signature ou MP_SECRET_ACCESS_TOKEN ausentes. " +
-      "Assumindo ambiente de desenvolvimento (assinatura não validada)."
-    );
-    return true;
+  if (!signatureHeader || !requestId || !webhookSecret) {
+    logger.warn("[MP Webhook A1] Requisição sem assinatura ou segredo configurado.");
+    return false;
   }
 
   try {
@@ -99,17 +248,16 @@ function validateMercadoPagoSignature(req) {
       return false;
     }
 
-    const manifest = `id:${dataId};ts:${ts};${accessToken}`;
-    const hash = crypto.createHash("sha256").update(manifest).digest("hex");
+    const manifest = `id:${String(dataId).toLowerCase()};request-id:${requestId};ts:${ts};`;
+    const hash = crypto.createHmac("sha256", webhookSecret).update(manifest).digest("hex");
 
     const safeExpected = String(expectedV1).toLowerCase();
     const safeHash = String(hash).toLowerCase();
 
-    // Comparação em tempo constante para evitar timing attacks.
-    let matches = safeExpected.length === safeHash.length;
-    for (let i = 0; i < safeExpected.length && matches; i++) {
-      matches = safeExpected.charCodeAt(i) === safeHash.charCodeAt(i);
-    }
+    const matches = safeExpected.length === safeHash.length && crypto.timingSafeEqual(
+      Buffer.from(safeExpected, "hex"),
+      Buffer.from(safeHash, "hex")
+    );
 
     if (!matches) {
       logger.error(
@@ -171,28 +319,26 @@ exports.onNotificationCreated = onDocumentCreated({
     return;
   }
 
+  const isSystemGenerated = notification.system_generated === true;
   const createdBy = notification.created_by;
-  if (createdBy && typeof createdBy === "string" && createdBy.length > 5) {
+  if (!isSystemGenerated) {
+    if (!createdBy || typeof createdBy !== "string" || createdBy.length <= 5) {
+      logger.warn(`[Notification C5] Bloqueada: remetente ausente. ID: ${event.params.notificationId}`);
+      return;
+    }
     const creatorSnap = await admin.firestore().collection("users").doc(createdBy).get();
-    if (creatorSnap.exists) {
-      const creatorData = creatorSnap.data();
-      if (
-        creatorData.tipo !== "admin" &&
-        creatorData.tipo !== "staff"
-      ) {
-        logger.warn(
-          `[Notification C5] Bloqueada: created_by ${createdBy} NÃO É admin/staff.`,
-          notification
-        );
-        return;
-      }
-      if (creatorData.establishment_id !== estId) {
-        logger.warn(
-          `[Notification C5] Bloqueada: created_by pertence a estab DIFERENTE.`,
-          notification
-        );
-        return;
-      }
+    if (!creatorSnap.exists) {
+      logger.warn(`[Notification C5] Bloqueada: created_by inexistente. ID: ${event.params.notificationId}`);
+      return;
+    }
+    const creatorData = creatorSnap.data();
+    if (creatorData.tipo !== "admin" && creatorData.tipo !== "staff") {
+      logger.warn(`[Notification C5] Bloqueada: created_by ${createdBy} NÃO É admin/staff.`, notification);
+      return;
+    }
+    if (creatorData.establishment_id !== estId) {
+      logger.warn(`[Notification C5] Bloqueada: created_by pertence a estab DIFERENTE.`, notification);
+      return;
     }
   }
 
@@ -300,9 +446,9 @@ exports.onNotificationCreated = onDocumentCreated({
             </head>
             <body>
               <div class="container">
-                <h1>${notification.title || "Olá!"}</h1>
+                <h1>${escapeHtml(notification.title || "Olá!")}</h1>
                 <div class="content">
-                  <p>${notification.message || "Você tem uma nova atualização no Musa Agenda."}</p>
+                  <p>${escapeHtml(notification.message || "Você tem uma nova atualização no Musa Agenda.")}</p>
                 </div>
                 <div class="footer">
                   <p>© 2024 Musa Agenda. Todos os direitos reservados.</p>
@@ -458,7 +604,7 @@ exports.createSubscriptionPreference = onRequest({
  * Webhook para receber notificações de pagamento do Mercado Pago
  */
 exports.mercadopagoWebhook = onRequest({
-  secrets: ["MP_SECRET_ACCESS_TOKEN"]
+  secrets: ["MP_SECRET_ACCESS_TOKEN", "MP_WEBHOOK_SECRET"]
 }, async (req, res) => {
   // A1: VALIDAÇÃO OBRIGATÓRIA DE ASSINATURA ANTES DE PROCESSAR QUALQUER COISA
   const signatureValid = validateMercadoPagoSignature(req);
@@ -493,42 +639,49 @@ exports.mercadopagoWebhook = onRequest({
 
         logger.info(`Pagamento Aprovado! Estabelecimento: ${establishmentId}, Plano: ${planId}`);
 
-        // Busca o doc do estabelecimento para calcular current_period_end de forma justa:
-        // - Se ainda tiver crédito (period_end no futuro), somamos 1 mês a partir dele (não perde dias).
-        // - Se já venceu ou é primeira compra, começamos a contar de agora.
         const estRef = admin.firestore().collection("establishments").doc(establishmentId);
-        const estSnap = await estRef.get();
-        const estData = estSnap.exists ? estSnap.data() : {};
+        // O mesmo webhook pode ser entregue mais de uma vez. Registrar o ID do
+        // pagamento dentro da mesma transação impede que um replay conceda meses
+        // adicionais de assinatura.
+        const paymentRef = admin.firestore().collection("processed_payments").doc(String(id));
+        const processed = await admin.firestore().runTransaction(async (transaction) => {
+          const paymentSnap = await transaction.get(paymentRef);
+          if (paymentSnap.exists) return false;
 
-        const now = admin.firestore.Timestamp.now();
-        let periodStartDate = now.toDate();
-        if (
-          estData &&
-          estData.subscription &&
-          estData.subscription.current_period_end
-        ) {
-          const existingEnd = estData.subscription.current_period_end.toDate
-            ? estData.subscription.current_period_end.toDate()
-            : new Date(estData.subscription.current_period_end);
-          if (existingEnd.getTime() > periodStartDate.getTime()) {
-            periodStartDate = existingEnd;
+          const estSnap = await transaction.get(estRef);
+          if (!estSnap.exists) throw new Error("Estabelecimento do pagamento não encontrado.");
+          const estData = estSnap.data() || {};
+          const now = admin.firestore.Timestamp.now();
+          let periodStartDate = now.toDate();
+          const existingEndRaw = estData.subscription?.current_period_end;
+          if (existingEndRaw) {
+            const existingEnd = existingEndRaw.toDate ? existingEndRaw.toDate() : new Date(existingEndRaw);
+            if (!Number.isNaN(existingEnd.getTime()) && existingEnd > periodStartDate) {
+              periodStartDate = existingEnd;
+            }
           }
-        }
 
-        const nextMonth = new Date(periodStartDate);
-        nextMonth.setMonth(nextMonth.getMonth() + 1);
-
-        await estRef.update({
-          "subscription.status": "active",
-          "subscription.plan": planId,
-          "subscription.last_payment_id": id,
-          "subscription.last_payment_at": now,
-          "subscription.current_period_start": admin.firestore.Timestamp.fromDate(periodStartDate),
-          "subscription.current_period_end": admin.firestore.Timestamp.fromDate(nextMonth),
-          "plan": planId,
+          const nextMonth = new Date(periodStartDate);
+          nextMonth.setMonth(nextMonth.getMonth() + 1);
+          transaction.update(estRef, {
+            "subscription.status": "active",
+            "subscription.plan": planId,
+            "subscription.last_payment_id": String(id),
+            "subscription.last_payment_at": now,
+            "subscription.current_period_start": admin.firestore.Timestamp.fromDate(periodStartDate),
+            "subscription.current_period_end": admin.firestore.Timestamp.fromDate(nextMonth),
+            "plan": planId,
+          });
+          transaction.create(paymentRef, {
+            payment_id: String(id),
+            establishment_id: establishmentId,
+            plan_id: planId,
+            processed_at: now,
+          });
+          return true;
         });
 
-        logger.info("Firestore atualizado com sucesso.");
+        logger.info(processed ? "Pagamento processado com sucesso." : `Webhook repetido ignorado: ${id}`);
       }
     } catch (error) {
       logger.error("Erro no processamento do Webhook:", error);
@@ -627,7 +780,7 @@ exports.createStaffAccount = onCall({
     throw new HttpsError("permission-denied", "Você não é dono deste estabelecimento.");
   }
 
-  const temporaryPassword = generateTemporaryPassword(nome);
+  const temporaryPassword = generateTemporaryPassword();
   let authUser;
 
   try {
@@ -1006,6 +1159,32 @@ exports.onAppointmentUpdated = onDocumentWritten({
 
   if (!payload) return;
 
+  // O novo agendamento também gera a notificação da equipe no servidor.
+  // Assim um cliente nunca recebe permissão de disparar e-mails ou pushes.
+  if (wasCreated && afterData?.establishment_id) {
+    try {
+      const estSnap = await admin.firestore().collection("establishments").doc(afterData.establishment_id).get();
+      const ownerId = estSnap.exists ? estSnap.data().owner_id : null;
+      if (ownerId) {
+        const date = afterData.data_hora?.toDate ? afterData.data_hora.toDate() : new Date(afterData.data_hora);
+        const when = Number.isNaN(date.getTime()) ? "horário informado" : date.toLocaleString("pt-BR");
+        await admin.firestore().collection("notifications").doc(`appointment_${appId}_created`).set({
+          establishment_id: afterData.establishment_id,
+          professional_id: afterData.professional_id && afterData.professional_id !== "owner" ? afterData.professional_id : ownerId,
+          type: "new_appointment",
+          title: "Novo Agendamento! 📅",
+          message: `${afterData.user_nome || "Cliente"} agendou ${afterData.service_nome || "um serviço"} para ${when}.`,
+          appointment_id: appId,
+          read: false,
+          system_generated: true,
+          createdAt: admin.firestore.FieldValue.serverTimestamp(),
+        }, { merge: false });
+      }
+    } catch (notificationError) {
+      logger.error(`[onAppointmentUpdated] Falha ao criar notificação interna do agendamento ${appId}:`, notificationError);
+    }
+  }
+
   // Determina quem vai receber a push
   const userId = afterData?.user_id || beforeData?.user_id;
   if (!userId || userId === 'manual') return;
@@ -1094,4 +1273,3 @@ exports.onAppointmentUpdated = onDocumentWritten({
     logger.warn(`[onAppointmentUpdated] Erro FCM push appt=${appId} user=${userId}:`, err);
   }
 });
-

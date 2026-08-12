@@ -1,4 +1,4 @@
-import { db } from './firebase';
+import { db, callFunction } from './firebase';
 import { getAuth } from 'firebase/auth';
 import { 
   collection, 
@@ -21,7 +21,6 @@ import {
   parseISO, 
   isSameMinute 
 } from 'date-fns';
-import { createInternalNotification } from './notificationService';
 import { enUS } from 'date-fns/locale';
 import {
   calculateAvailableSlotsEngine,
@@ -133,7 +132,7 @@ export const getAvailableSlots = async (date, totalDuration, establishmentId, pr
 /**
  * REGRA 14: Revalidação Atômica via Transação.
  */
-export const createAppointment = async (appointmentData) => {
+export const createAppointmentLegacy = async (appointmentData) => {
   if (!appointmentData.establishment_id) throw new Error("ID do estabelecimento é obrigatório");
 
   const auth = getAuth();
@@ -280,17 +279,11 @@ export const createAppointment = async (appointmentData) => {
       return docId;
     });
 
-    // Gatilhos de Notificação (Executados APÓS a transação ter sucesso)
-    const appointmentWithId = { 
-      ...appointmentData, 
-      id: resultId,
-      status: normalizeStatus(appointmentData.status || APPOINTMENT_STATUS.SCHEDULED)
-    };
+    // A notificação interna é criada pela Cloud Function onAppointmentUpdated.
+    // Nunca pelo navegador do cliente: isso impediria abuso de e-mail/push.
     console.log('%c🏁 [createAppointment] SUCESSO TOTAL! id =',
       'background:#10b981;color:white;padding:3px 8px;border-radius:5px;font-weight:bold', resultId);
     console.groupEnd();
-    await createInternalNotification(appointmentData.establishment_id, appointmentWithId);
-
     return resultId;
   } catch (error) {
     console.group('%c❌ [createAppointment] FALHA:',
@@ -310,6 +303,26 @@ export const createAppointment = async (appointmentData) => {
     }
     console.groupEnd();
     console.groupEnd();
+    throw error;
+  }
+};
+
+// A criação efetiva ocorre no backend. Isso impede que duas confirmações
+// concorrentes leiam a mesma agenda livre e gravem horários sobrepostos.
+export const createAppointment = async (appointmentData) => {
+  if (!appointmentData?.establishment_id) {
+    throw new Error("ID do estabelecimento é obrigatório");
+  }
+  try {
+    const result = await callFunction('createAppointmentCallable', { appointmentData });
+    return result?.data?.appointmentId;
+  } catch (error) {
+    const code = error?.details?.code || error?.code;
+    if (code === 'slot-taken' || /horário.*preenchido/i.test(error?.message || '')) {
+      const conflict = new Error("Este horário acabou de ser preenchido por outra pessoa.");
+      conflict.code = 'SLOT_TAKEN';
+      throw conflict;
+    }
     throw error;
   }
 };

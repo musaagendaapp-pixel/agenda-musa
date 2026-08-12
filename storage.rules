@@ -37,19 +37,16 @@ service firebase.storage {
     // UPLOADS POR ESTABELECIMENTO: (profissionais, serviços, estabelecimento)
     //   Path: /establishments/{establishmentId}/...
     // Leitura: pública (minisite precisa de imagens públicas)
-    // Escrita: Qualquer usuário autenticado (não podemos cross user establish_id como
-    //      cross-session atrelado ao auth no storage. Cross esta mais seguro
-    //      é aceitável para imagens públicas).
-    //      Se quiser 100% só admin, usar custom claims no futuro.
+    // O app atual envia arquivos pelo Supabase, não por este bucket Firebase.
+    // Manter escrita aberta aqui permitiria que qualquer conta autenticada
+    // substituísse/ocupasse arquivos de qualquer estabelecimento.
+    // Quando este bucket voltar a ser usado, a autorização deve ser feita por
+    // Custom Claims ou por uma Cloud Function autenticada.
     // ============================================================
     match /establishments/{establishmentId}/{allPaths=**} {
       allow read: if true;
 
-      allow write: if
-        isSignedIn() &&
-        isImage() &&
-        hasValidExt() &&
-        isValidSize(10);
+      allow write: if false;
     }
 
     // ============================================================

@@ -5,7 +5,6 @@ import {
   Phone, 
   Calendar, 
   Clock, 
-  DollarSign, 
   MessageSquare, 
   CheckCircle, 
   Trash2,
@@ -13,7 +12,6 @@ import {
   Sparkles,
   Info,
   AlertCircle,
-  FileText,
   Pencil,
   Scissors,
   Users,
@@ -22,11 +20,9 @@ import {
   ChevronRight,
   Clock3,
   CalendarDays,
-  Printer,
   Share2,
   Receipt,
   Download,
-  ClipboardList
 } from 'lucide-react';
 import { 
   format, 
@@ -46,7 +42,6 @@ import {
 } from 'date-fns';
 import { ptBR, enUS } from 'date-fns/locale';
 import { getAvailableSlots, getMultiProfessionalAvailableSlots, APPOINTMENT_STATUS, normalizeStatus } from '../../../services/appointmentService';
-import { anamnesisService } from '../../../services/anamnesisService';
 import html2canvas from 'html2canvas';
 import jsPDF from 'jspdf';
 
@@ -54,6 +49,9 @@ const AppointmentDetailsModal = ({ isOpen, onClose, appointment, onCancel, onCom
   const [confirmAction, setConfirmAction] = useState(null);
   const [editMode, setEditMode] = useState(null); // 'menu', 'remarcar', 'remover', 'profissional'
   const [paymentMethod, setPaymentMethod] = useState('pix'); // 'dinheiro', 'pix', 'credito', 'debito'
+  const [paymentStatus, setPaymentStatus] = useState('paid');
+  const [isCompleting, setIsCompleting] = useState(false);
+  const [completedPayment, setCompletedPayment] = useState(null);
 
   const safeToDate = (d) => {
     if (!d) return new Date();
@@ -249,6 +247,8 @@ const AppointmentDetailsModal = ({ isOpen, onClose, appointment, onCancel, onCom
 
   if (!appointment) return null;
 
+  const isCancelled = normalizeStatus(appointment.status) === APPOINTMENT_STATUS.CANCELLED;
+
   const checkRescheduleDayAvailability = (date) => {
     if (!establishment || !appointment) return false;
     if (isAfter(startOfDay(new Date()), startOfDay(date))) return false;
@@ -290,11 +290,7 @@ const AppointmentDetailsModal = ({ isOpen, onClose, appointment, onCancel, onCom
     ? (cleanPhone.startsWith('55') && cleanPhone.length >= 12 ? cleanPhone : `55${cleanPhone}`)
     : '';
     
-  const whatsappUrl = formattedPhone ? `https://wa.me/${formattedPhone}` : '#';
   const userAvatar = appointment.user_avatar || appointment.avatar_url || appointment.photoURL || '';
-
-  // Nome do profissional consolidado
-  const professionalName = appointment.professional_nome || '';
 
   const handleClose = () => {
     setConfirmAction(null);
@@ -302,6 +298,8 @@ const AppointmentDetailsModal = ({ isOpen, onClose, appointment, onCancel, onCom
     setReschedulingStep('start');
     setReschedulingNewSlot(null);
     setViewMode('details');
+    setCompletedPayment(null);
+    setIsCompleting(false);
     onClose();
   };
 
@@ -438,7 +436,47 @@ const AppointmentDetailsModal = ({ isOpen, onClose, appointment, onCancel, onCom
             {/* Content - Layout Limpo e Responsivo */}
             <div className="flex-1 overflow-y-auto p-4 sm:p-6 pt-4 sm:p-6 relative scrollbar-hide">
               <AnimatePresence mode="wait">
-                {viewMode === 'receipt' ? (
+                {viewMode === 'complete' ? (
+                  <motion.div
+                    key="complete-success"
+                    initial={{ opacity: 0, scale: 0.92 }}
+                    animate={{ opacity: 1, scale: 1 }}
+                    exit={{ opacity: 0, scale: 0.92 }}
+                    className="h-full flex flex-col items-center justify-center text-center px-5"
+                  >
+                    <div className="w-24 h-24 rounded-full bg-emerald-50 text-emerald-600 flex items-center justify-center mb-6 ring-8 ring-emerald-50/50">
+                      <CheckCircle size={48} strokeWidth={2.5} />
+                    </div>
+                    <h3 className="text-2xl font-black text-slate-900 tracking-tight">Atendimento finalizado!</h3>
+                    <p className="mt-2 text-sm font-medium text-slate-500">O lançamento foi salvo nas finanças.</p>
+
+                    <div className="w-full mt-7 p-4 rounded-2xl bg-slate-50 border border-slate-100 flex items-center justify-between">
+                      <div className="text-left">
+                        <p className="text-[9px] font-black uppercase tracking-widest text-slate-400">Pagamento</p>
+                        <p className="text-xs font-black uppercase text-slate-700 mt-1">{completedPayment?.status === 'pending' ? 'A receber' : 'Recebido'} · {completedPayment?.method || 'PIX'}</p>
+                      </div>
+                      <p className="text-xl font-black text-slate-900">R$ {Number(appointment.total_price || appointment.preco || appointment.totalPrice || 0).toFixed(2)}</p>
+                    </div>
+
+                    <div className="w-full mt-7 space-y-3">
+                      <button
+                        type="button"
+                        onClick={() => setViewMode('receipt')}
+                        className="w-full flex items-center justify-center gap-2 py-4 bg-pink-600 text-white rounded-2xl font-black uppercase tracking-widest text-[11px] shadow-lg shadow-pink-100 hover:bg-pink-700 transition-all active:scale-95"
+                      >
+                        <Receipt size={17} />
+                        Gerar recibo
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleClose}
+                        className="w-full py-4 bg-slate-100 text-slate-600 rounded-2xl font-black uppercase tracking-widest text-[10px] hover:bg-slate-200 transition-all"
+                      >
+                        Fechar
+                      </button>
+                    </div>
+                  </motion.div>
+                ) : viewMode === 'receipt' ? (
                   <motion.div
                     key="receipt-view"
                     initial={{ opacity: 0, scale: 0.95 }}
@@ -448,7 +486,7 @@ const AppointmentDetailsModal = ({ isOpen, onClose, appointment, onCancel, onCom
                   >
                     {/* Estilo Cupom Fiscal */}
                     <div className="flex-1 bg-white border border-slate-100 rounded-[2rem] shadow-sm overflow-hidden flex flex-col">
-                      <div className="p-6 space-y-6 flex-1 overflow-y-auto scrollbar-hide" ref={receiptRef} ref-receipt-content="true">
+                      <div className="p-6 space-y-6 flex-1 overflow-y-auto scrollbar-hide" ref={receiptRef} data-receipt-content="true">
                         {/* Cabeçalho do Recibo */}
                         <div className="text-center space-y-2 border-b border-dashed border-slate-200 pb-6">
                           <div className="w-12 h-12 bg-pink-50 rounded-full flex items-center justify-center mx-auto mb-2 text-pink-600">
@@ -1108,7 +1146,7 @@ const AppointmentDetailsModal = ({ isOpen, onClose, appointment, onCancel, onCom
 
                         {(appointment.services || []).length <= 1 && (
                           <p className="text-center text-[10px] font-black text-slate-400 uppercase tracking-widest">
-                            Não é possível remover o único serviço. Para cancelar tudo, use o botão "Cancelar" no rodapé.
+                            Não é possível remover o único serviço. Para cancelar tudo, use o botão &quot;Cancelar&quot; no rodapé.
                           </p>
                         )}
                       </div>
@@ -1270,16 +1308,34 @@ const AppointmentDetailsModal = ({ isOpen, onClose, appointment, onCancel, onCom
                     {/* Ações de Rodapé Mobile - Editar e Recibo */}
                     <div className="grid grid-cols-2 gap-2 sm:gap-3 pt-1">
                       <button
-                        onClick={() => setEditMode('menu')}
-                        className="flex items-center justify-center gap-2 py-3.5 sm:py-4 bg-white border-2 border-slate-100 text-slate-600 rounded-xl sm:rounded-2xl font-black uppercase tracking-widest text-[9px] sm:text-[10px] hover:bg-slate-50 transition-all active:scale-95"
+                        type="button"
+                        disabled={isCancelled}
+                        onClick={() => {
+                          if (!isCancelled) setEditMode('menu');
+                        }}
+                        title={isCancelled ? 'Agendamentos cancelados não podem ser editados.' : 'Editar agendamento'}
+                        className={`flex items-center justify-center gap-2 py-3.5 sm:py-4 border-2 rounded-xl sm:rounded-2xl font-black uppercase tracking-widest text-[9px] sm:text-[10px] transition-all ${
+                          isCancelled
+                            ? 'bg-slate-100 border-slate-100 text-slate-300 cursor-not-allowed'
+                            : 'bg-white border-slate-100 text-slate-600 hover:bg-slate-50 active:scale-95'
+                        }`}
                       >
                         <Pencil size={16} className="sm:size-18" />
                         <span>Editar</span>
                       </button>
                       
                       <button
-                        onClick={() => setViewMode('receipt')}
-                        className="flex items-center justify-center gap-2 py-3.5 sm:py-4 bg-slate-900 text-white rounded-xl sm:rounded-2xl font-black uppercase tracking-widest text-[9px] sm:text-[10px] hover:bg-slate-800 shadow-lg transition-all active:scale-95"
+                        type="button"
+                        disabled={isCancelled}
+                        onClick={() => {
+                          if (!isCancelled) setViewMode('receipt');
+                        }}
+                        title={isCancelled ? 'Agendamentos cancelados não possuem recibo.' : 'Gerar recibo'}
+                        className={`flex items-center justify-center gap-2 py-3.5 sm:py-4 rounded-xl sm:rounded-2xl font-black uppercase tracking-widest text-[9px] sm:text-[10px] transition-all ${
+                          isCancelled
+                            ? 'bg-slate-200 text-slate-400 cursor-not-allowed'
+                            : 'bg-slate-900 text-white hover:bg-slate-800 shadow-lg active:scale-95'
+                        }`}
                       >
                         <Receipt size={16} className="sm:size-18" />
                         <span>Recibo</span>
@@ -1311,6 +1367,22 @@ const AppointmentDetailsModal = ({ isOpen, onClose, appointment, onCancel, onCom
 
                     {confirmAction === 'complete' && (
                       <div className="w-full px-6 space-y-3">
+                        <p className="text-[10px] font-black uppercase tracking-widest text-slate-400 text-left ml-1">Situação do pagamento</p>
+                        <div className="grid grid-cols-2 gap-2">
+                          {[
+                            { id: 'paid', label: 'Recebido' },
+                            { id: 'pending', label: 'A receber' }
+                          ].map((status) => (
+                            <button
+                              key={status.id}
+                              type="button"
+                              onClick={() => setPaymentStatus(status.id)}
+                              className={`p-3 rounded-2xl border-2 text-[10px] font-black uppercase transition-all ${paymentStatus === status.id ? 'border-pink-600 bg-pink-50 text-pink-700' : 'border-slate-100 bg-white text-slate-500'}`}
+                            >
+                              {status.label}
+                            </button>
+                          ))}
+                        </div>
                         <p className="text-[10px] font-black uppercase tracking-widest text-slate-400 text-left ml-1">Forma de Pagamento</p>
                         <div className="grid grid-cols-2 gap-2">
                           {[
@@ -1338,17 +1410,25 @@ const AppointmentDetailsModal = ({ isOpen, onClose, appointment, onCancel, onCom
 
                     <div className="flex flex-col gap-2 sm:gap-3 w-full max-w-xs px-4">
                       <button
-                        onClick={() => {
+                        disabled={isCompleting}
+                        onClick={async () => {
                           if (confirmAction === 'cancel') {
                             onCancel(appointment.id);
+                            handleClose();
                           } else {
-                            onComplete(appointment.id, paymentMethod);
+                            setIsCompleting(true);
+                            const completed = await onComplete(appointment.id, paymentMethod, paymentStatus);
+                            setIsCompleting(false);
+                            if (completed) {
+                              setCompletedPayment({ method: paymentMethod, status: paymentStatus });
+                              setConfirmAction(null);
+                              setViewMode('complete');
+                            }
                           }
-                          handleClose();
                         }}
-                        className={`w-full py-3.5 sm:py-4 rounded-xl sm:rounded-2xl font-black uppercase tracking-widest text-[10px] sm:text-xs text-white shadow-lg transition-all active:scale-95 ${confirmAction === 'cancel' ? 'bg-red-600 hover:bg-red-700 shadow-red-100' : 'bg-pink-600 hover:bg-pink-700 shadow-pink-100'}`}
+                        className={`w-full py-3.5 sm:py-4 rounded-xl sm:rounded-2xl font-black uppercase tracking-widest text-[10px] sm:text-xs text-white shadow-lg transition-all active:scale-95 disabled:opacity-60 ${confirmAction === 'cancel' ? 'bg-red-600 hover:bg-red-700 shadow-red-100' : 'bg-pink-600 hover:bg-pink-700 shadow-pink-100'}`}
                       >
-                        {confirmAction === 'cancel' ? 'Sim, Cancelar Agora' : 'Sim, Finalizar Agora'}
+                        {isCompleting ? 'Salvando financeiro...' : confirmAction === 'cancel' ? 'Sim, Cancelar Agora' : 'Sim, Finalizar Agora'}
                       </button>
                       <button
                         onClick={() => setConfirmAction(null)}

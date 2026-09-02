@@ -64,7 +64,7 @@ export default function SimpleLayout({
           {settings?.showDescription !== false && (
             <div className="bg-slate-50/80 backdrop-blur-sm rounded-2xl p-4 border border-slate-100 relative z-10">
               <p className="text-sm font-medium text-slate-600 leading-relaxed italic">
-                "{description}"
+                &quot;{description}&quot;
               </p>
             </div>
           )}
@@ -76,29 +76,35 @@ export default function SimpleLayout({
                 href={getWhatsAppUrl(establishment.telefone)}
                 target="_blank"
                 rel="noreferrer"
-                className="aspect-square bg-white border border-slate-100 rounded-2xl flex flex-col items-center justify-center gap-1 hover:bg-slate-50 transition-all shadow-sm"
+                className="group h-20 bg-white border border-slate-100 rounded-2xl flex flex-col items-center justify-center gap-1.5 hover:-translate-y-0.5 hover:border-pink-100 hover:shadow-md transition-all shadow-sm sm:h-24"
               >
-                <Phone size={18} className={palette.accent} />
-                <span className="text-[8px] font-black uppercase text-slate-400">Zap</span>
+                <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-pink-50 transition-transform group-hover:scale-105">
+                  <Phone size={16} className={palette.accent} />
+                </span>
+                <span className="text-[9px] font-black uppercase tracking-wide text-slate-500">WhatsApp</span>
               </a>
               <a 
                 href={getInstagramUrl(establishment.instagram)}
                 target="_blank"
                 rel="noreferrer"
-                className="aspect-square bg-white border border-slate-100 rounded-2xl flex flex-col items-center justify-center gap-1 hover:bg-slate-50 transition-all shadow-sm"
+                className="group h-20 bg-white border border-slate-100 rounded-2xl flex flex-col items-center justify-center gap-1.5 hover:-translate-y-0.5 hover:border-pink-100 hover:shadow-md transition-all shadow-sm sm:h-24"
               >
-                <Instagram size={18} className="text-pink-500" />
-                <span className="text-[8px] font-black uppercase text-slate-400">Insta</span>
+                <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-pink-50 transition-transform group-hover:scale-105">
+                  <Instagram size={16} className="text-pink-500" />
+                </span>
+                <span className="text-[9px] font-black uppercase tracking-wide text-slate-500">Instagram</span>
               </a>
               <button 
                 onClick={() => {
                   const addr = establishment.endereco || '';
                   if(addr) window.open(`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(addr)}`, '_blank');
                 }}
-                className="aspect-square bg-white border border-slate-100 rounded-2xl flex flex-col items-center justify-center gap-1 hover:bg-slate-50 transition-all shadow-sm"
+                className="group h-20 bg-white border border-slate-100 rounded-2xl flex flex-col items-center justify-center gap-1.5 hover:-translate-y-0.5 hover:border-pink-100 hover:shadow-md transition-all shadow-sm sm:h-24"
               >
-                <MapPin size={18} className="text-slate-400" />
-                <span className="text-[8px] font-black uppercase text-slate-400">Local</span>
+                <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-pink-50 transition-transform group-hover:scale-105">
+                  <MapPin size={16} className={palette.accent} />
+                </span>
+                <span className="text-[9px] font-black uppercase tracking-wide text-slate-500">Localização</span>
               </button>
             </div>
           </div>

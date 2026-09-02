@@ -3,14 +3,21 @@
   "description": "Cloud Functions for Musa Agenda SaaS",
   "main": "index.js",
   "dependencies": {
+    "@supabase/supabase-js": "^2.112.4",
     "cors": "^2.8.5",
-    "firebase-admin": "^13.10.0",
-    "firebase-functions": "^7.2.5",
-    "mercadopago": "^3.1.0",
+    "firebase-admin": "^14.3.0",
+    "firebase-functions": "^7.3.2",
+    "mercadopago": "^3.5.1",
     "resend": "^4.1.2"
   },
   "engines": {
     "node": "22"
+  },
+  "overrides": {
+    "uuid": "^11.1.1",
+    "gaxios": "^7.3.1",
+    "retry-request": "^8.0.4",
+    "teeny-request": "^10.1.4"
   },
   "private": true
 }

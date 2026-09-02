@@ -24,6 +24,18 @@ service cloud.firestore {
       return isSignedIn() && getUserData() != null ? getUserData().establishment_id : null;
     }
 
+    function userHasEstablishment(targetEstablishmentId) {
+      return isSignedIn() && getUserData() != null && (
+        getUserData().get('establishment_id', null) == targetEstablishmentId ||
+        (getUserData().get('estabelecimento_ids', []) is list &&
+          getUserData().get('estabelecimento_ids', []).hasAny([targetEstablishmentId]))
+      );
+    }
+
+    function userProfessionalId() {
+      return isSignedIn() && getUserData() != null ? getUserData().get('professional_id', null) : null;
+    }
+
     function isOwnerOfEstablishment(estId) {
       return isSignedIn()
         && exists(/databases/$(database)/documents/establishments/$(estId))
@@ -33,7 +45,29 @@ service cloud.firestore {
     function isAdminOrStaff(targetEstablishmentId) {
       return isSignedIn() && (
         (targetEstablishmentId != null && isOwnerOfEstablishment(targetEstablishmentId)) ||
-        (userType() in ['admin', 'staff'] && userEstablishmentId() == targetEstablishmentId)
+        (userType() in ['admin', 'staff'] && userHasEstablishment(targetEstablishmentId))
+      );
+    }
+
+    function isAdminOfEstablishment(targetEstablishmentId) {
+      return isSignedIn() && (
+        (targetEstablishmentId != null && isOwnerOfEstablishment(targetEstablishmentId)) ||
+        (userType() == 'admin' && userHasEstablishment(targetEstablishmentId))
+      );
+    }
+
+    function isStaffOfEstablishment(targetEstablishmentId) {
+      return isSignedIn()
+        && userType() == 'staff'
+        && userHasEstablishment(targetEstablishmentId)
+        && userProfessionalId() != null;
+    }
+
+    function isAssignedStaffAppointment(data) {
+      return isStaffOfEstablishment(data.establishment_id) && (
+        data.get('professional_id', null) == userProfessionalId() ||
+        (data.get('professional_ids', []) is list
+          && data.get('professional_ids', []).hasAny([userProfessionalId()]))
       );
     }
 
@@ -64,7 +98,7 @@ service cloud.firestore {
 
     function changedKeysOnlyAllowed(allowedKeys) {
       return request.resource.data.diff(resource.data).affectedKeys()
-        .toSet().difference(allowedKeys.toSet()).size() == 0;
+        .difference(allowedKeys.toSet()).size() == 0;
     }
 
     // ============================================================
@@ -94,17 +128,32 @@ service cloud.firestore {
     // Bloqueia mudancas em `tipo` (cliente -> admin) e `establishment_id` (sequestro de estab)
     // EXCECAO: permite upgrade cliente->admin se establishment_id sair de null e for do usuario
     function sensitiveUserFieldsUnchangedOrValidPromotion() {
-      let oldTipo = resource.data.tipo is string ? resource.data.tipo : null;
-      let newTipo = request.resource.data.tipo is string ? request.resource.data.tipo : null;
-      let oldEstab = resource.data.establishment_id is string ? resource.data.establishment_id : null;
-      let newEstab = request.resource.data.establishment_id is string ? request.resource.data.establishment_id : null;
+      // Perfis antigos ou perfis interrompidos durante o cadastro podem não ter
+      // estes campos. `map.get` evita que a regra negue a escrita por tentar
+      // acessar uma chave inexistente.
+      let oldTipoValue = resource.data.get('tipo', null);
+      let newTipoValue = request.resource.data.get('tipo', null);
+      let oldEstabValue = resource.data.get('establishment_id', null);
+      let newEstabValue = request.resource.data.get('establishment_id', null);
+      let oldTipo = oldTipoValue is string ? oldTipoValue : null;
+      let newTipo = newTipoValue is string ? newTipoValue : null;
+      let oldEstab = oldEstabValue is string ? oldEstabValue : null;
+      let newEstab = newEstabValue is string ? newEstabValue : null;
       let sameFields = (oldTipo == newTipo && oldEstab == newEstab);
       let validPromotion = (oldTipo == 'cliente')
         && (newTipo == 'admin')
         && (oldEstab == null)
         && (newEstab != null)
         && isOwnerOfEstablishment(newEstab);
-      return sameFields || validPromotion;
+      // No cadastro de uma administradora, o perfil nasce como admin sem
+      // estabelecimento e, em seguida, recebe o estabelecimento recém-criado.
+      // A vinculação só é aceita se o documento pertencer à própria usuária.
+      let validInitialAdminAssignment = (oldTipo == 'admin')
+        && (newTipo == 'admin')
+        && (oldEstab == null)
+        && (newEstab != null)
+        && isOwnerOfEstablishment(newEstab);
+      return sameFields || validPromotion || validInitialAdminAssignment;
     }
 
     // Valida que os campos de subscription e plano NÃO podem ser alterados pelo DONO do estab (apenas Cloud Functions com admin SDK pode mudar)
@@ -112,21 +161,20 @@ service cloud.firestore {
     // Por isso comparamos apenas os campos escalares de topo que realmente definem o plano.
     // Campos objeto subscription.details/status permitem mudança (apenas internamente).
     function subscriptionFieldsUnchanged() {
-      let oldPlan = (resource.data.plan is string) ? resource.data.plan : null;
-      let newPlan = (request.resource.data.plan is string) ? request.resource.data.plan : null;
-      let oldStatus = (resource.data.subscription is map) && (resource.data.subscription.status is string)
-        ? resource.data.subscription.status
-        : null;
-      let newStatus = (request.resource.data.subscription is map) && (request.resource.data.subscription.status is string)
-        ? request.resource.data.subscription.status
-        : null;
-      let oldPlanId = (resource.data.subscription is map) && (resource.data.subscription.planId is string)
-        ? resource.data.subscription.planId
-        : null;
-      let newPlanId = (request.resource.data.subscription is map) && (request.resource.data.subscription.planId is string)
-        ? request.resource.data.subscription.planId
-        : null;
-      return oldPlan == newPlan && oldStatus == newStatus && oldPlanId == newPlanId;
+      let oldPlanValue = resource.data.get('plan', null);
+      let newPlanValue = request.resource.data.get('plan', null);
+      let oldSubscription = resource.data.get('subscription', null);
+      let newSubscription = request.resource.data.get('subscription', null);
+      return (oldPlanValue is string ? oldPlanValue : null)
+          == (newPlanValue is string ? newPlanValue : null)
+        && ((oldSubscription is map && oldSubscription.get('status', null) is string)
+          ? oldSubscription.get('status', null) : null)
+          == ((newSubscription is map && newSubscription.get('status', null) is string)
+          ? newSubscription.get('status', null) : null)
+        && ((oldSubscription is map && oldSubscription.get('planId', null) is string)
+          ? oldSubscription.get('planId', null) : null)
+          == ((newSubscription is map && newSubscription.get('planId', null) is string)
+          ? newSubscription.get('planId', null) : null);
     }
 
     // ============================================================
@@ -167,7 +215,7 @@ service cloud.firestore {
              'createdAt', 'last_write_ts', 'telefone', 'owner_email',
              'requirePasswordChange', 'aceitou_lgpd_em', 'aceitou_lgpd_version',
              'professional_id', 'saved_establishments', 'last_establishment_slug',
-             'photoURL', 'updatedAt'
+             'photoURL', 'updatedAt', 'notification_preferences'
            ]);
       allow update, delete: if isSignedIn()
         && request.auth.uid == userId
@@ -178,7 +226,7 @@ service cloud.firestore {
           'createdAt','last_write_ts','telefone','owner_email',
           'requirePasswordChange','aceitou_lgpd_em','aceitou_lgpd_version',
           'professional_id','saved_establishments','last_establishment_slug',
-          'photoURL','updatedAt'
+          'photoURL','updatedAt','notification_preferences'
         ]);
     }
 
@@ -190,10 +238,11 @@ service cloud.firestore {
     function allowedEstablishmentKeys() {
       return [
         'name','nome','slug','telefone','phone','owner_id',
-        'endereco','address','descricao','description','photoURL','logo_url','banner_url',
+        'endereco','address','location','descricao','description','photoURL','logo_url','banner_url',
         'instagram','horario_funcionamento','politica_cancelamento',
         'createdAt','profile_completed','setup_steps',
         'settings','business_settings','minisite_settings',
+        'availability_rules','blocked_slots',
         'horario_inicio','horario_fim','dias_trabalho',
         'professionalName','especialidades',
         'aceita_cartao','aceita_pix','outras_formas_pagamento',
@@ -203,17 +252,32 @@ service cloud.firestore {
     }
 
     match /establishments/{estId} {
-      allow read: if true;
+      // Cadastro privado: owner_id, assinatura e dados operacionais não podem
+      // ser expostos pelo minisite. A projeção pública fica separada abaixo.
+      // O próprio dono pode consultar seus estabelecimentos para recuperar um
+      // vínculo de perfil interrompido. Demais dados continuam privados.
+      allow read: if isSignedIn()
+        && (resource.data.owner_id == request.auth.uid || isAdminOrStaff(estId));
       allow create: if isSignedIn()
         && request.resource.data.owner_id == request.auth.uid
         && stringLen(request.resource.data.get('name', request.resource.data.get('nome', '')), 2, 120)
         && onlyAllowedKeys(request.resource.data, allowedEstablishmentKeys())
         && hasRateLimit();
       allow update, delete: if isSignedIn()
-        && resource.data.owner_id == request.auth.uid
+        // A administradora vinculada ao próprio estabelecimento também pode
+        // concluir o onboarding, inclusive em cadastros legados cujo owner_id
+        // foi criado antes da recuperação do perfil.
+        && (resource.data.owner_id == request.auth.uid
+          || (userType() == 'admin' && userEstablishmentId() == estId))
         && subscriptionFieldsUnchanged()
         && changedKeysOnlyAllowed(allowedEstablishmentKeys())
         && hasRateLimit();
+    }
+
+    match /public_establishments/{estId} {
+      // Esta coleção é uma projeção sanitizada e gravada somente no servidor.
+      allow read: if true;
+      allow write: if false;
     }
 
     // ============================================================
@@ -246,8 +310,11 @@ service cloud.firestore {
     // ============================================================
 
     match /professionals/{profId} {
-      // Equipe pública no agendamento OU convite vinculado ao e-mail autenticado OU admin/staff do estabelecimento
-      allow read: if isPublicCatalogDoc() || isSelfProfessionalInvite() || (isSignedIn() && isAdminOrStaff(resource.data.establishment_id));
+      // Dados privados da equipe (e-mail, auth_uid, comissão). O catálogo para
+      // agendamento público fica em /public_professionals com campos mínimos.
+      allow read: if isSelfProfessionalInvite()
+        || isAdminOfEstablishment(resource.data.establishment_id)
+        || (isSignedIn() && resource.data.auth_uid == request.auth.uid);
       allow create: if isAdminOrStaff(request.resource.data.establishment_id)
         && userType() == 'admin'
         && stringLen(request.resource.data.nome, 2, 120)
@@ -257,11 +324,29 @@ service cloud.firestore {
            )
         && hasRateLimit();
 
-      // Admin do estabelecimento OU o próprio profissional logado (ex: troca de senha temporária)
-      allow update, delete: if (isAdminOrStaff(resource.data.establishment_id)
+      // Somente a administradora pode editar ou remover profissionais. A própria
+      // profissional recebe a exceção mínima necessária para concluir o primeiro
+      // acesso, sem conseguir mudar comissão, vínculo ou status.
+      allow update: if (isAdminOrStaff(resource.data.establishment_id)
         && userType() == 'admin'
         && hasRateLimit())
-        || (isSignedIn() && resource.data.auth_uid == request.auth.uid);
+        || (
+          isSignedIn()
+          && resource.data.auth_uid == request.auth.uid
+          && changedKeysOnlyAllowed([
+            'password', 'requirePasswordChange', 'passwordUpdatedAt'
+          ])
+        );
+      allow delete: if isAdminOrStaff(resource.data.establishment_id)
+        && userType() == 'admin'
+        && hasRateLimit();
+    }
+
+    match /public_professionals/{profId} {
+      // Perfil mínimo para escolha de profissional e cálculo de horários.
+      // A escrita é exclusivamente da Cloud Function com Admin SDK.
+      allow read: if true;
+      allow write: if false;
     }
 
     // ============================================================
@@ -300,9 +385,9 @@ service cloud.firestore {
     // ============================================================
 
     match /manual_clients/{clientId} {
-      allow read: if isSignedIn() && isAdminOrStaff(resource.data.establishment_id);
+      allow read: if isAdminOfEstablishment(resource.data.establishment_id);
       allow create: if isSignedIn()
-        && isAdminOrStaff(request.resource.data.establishment_id)
+        && isAdminOfEstablishment(request.resource.data.establishment_id)
         && stringLen(request.resource.data.nome, 2, 120)
         && (
              request.resource.data.telefone == null ||
@@ -314,7 +399,7 @@ service cloud.firestore {
            )
         && hasRateLimit();
       allow update, delete: if isSignedIn()
-        && isAdminOrStaff(resource.data.establishment_id)
+        && isAdminOfEstablishment(resource.data.establishment_id)
         && hasRateLimit();
     }
 
@@ -324,8 +409,12 @@ service cloud.firestore {
     // ============================================================
 
     match /transactions/{txId} {
-      allow read: if isAdminOrStaff(resource.data.establishment_id);
-      allow create: if isAdminOrStaff(request.resource.data.establishment_id)
+      allow read: if isAdminOfEstablishment(resource.data.establishment_id)
+        || (isStaffOfEstablishment(resource.data.establishment_id)
+          && resource.data.professional_id == userProfessionalId());
+      allow create: if (isAdminOfEstablishment(request.resource.data.establishment_id)
+          || (isStaffOfEstablishment(request.resource.data.establishment_id)
+            && request.resource.data.professional_id == userProfessionalId()))
         && (
              // Campo antigo (amount) OU novo campo (total_value) — ambos devem ser números válidos
              (request.resource.data.amount is number &&
@@ -337,12 +426,12 @@ service cloud.firestore {
               request.resource.data.total_value <= 999999.99)
            )
         && (
-             request.resource.data.description == null ||
-             stringLen(request.resource.data.description, 0, 500)
+             request.resource.data.get('description', null) == null ||
+             stringLen(request.resource.data.get('description', ''), 0, 500)
            )
         && isTimestamp(request.resource.data.createdAt)
         && hasRateLimit();
-      allow update, delete: if isAdminOrStaff(resource.data.establishment_id)
+      allow update, delete: if isAdminOfEstablishment(resource.data.establishment_id)
         && hasRateLimit();
     }
 
@@ -351,13 +440,13 @@ service cloud.firestore {
     // ============================================================
 
     match /expenses/{expId} {
-      allow read: if isAdminOrStaff(resource.data.establishment_id);
-      allow create: if isAdminOrStaff(request.resource.data.establishment_id)
+      allow read: if isAdminOfEstablishment(resource.data.establishment_id);
+      allow create: if isAdminOfEstablishment(request.resource.data.establishment_id)
         && isNonNegativeNumber(request.resource.data.value)
         && request.resource.data.value <= 999999.99
         && stringLen(request.resource.data.description, 2, 500)
         && hasRateLimit();
-      allow update, delete: if isAdminOrStaff(resource.data.establishment_id)
+      allow update, delete: if isAdminOfEstablishment(resource.data.establishment_id)
         && hasRateLimit();
     }
 
@@ -369,7 +458,7 @@ service cloud.firestore {
       allow read: if isSignedIn() && isAdminOrStaff(resource.data.establishment_id);
       allow create: if isSignedIn()
         && isAdminOrStaff(request.resource.data.establishment_id)
-        && stringLen(request.resource.data.message, 0, 10000)
+        && stringLen(request.resource.data.get('mensagem', request.resource.data.get('message', '')), 1, 10000)
         && hasRateLimit();
       allow update, delete: if isSignedIn()
         && isAdminOrStaff(resource.data.establishment_id)
@@ -383,7 +472,7 @@ service cloud.firestore {
     match /anamnesis_templates/{templateId} {
       allow read: if isPublicCatalogDoc() || (isSignedIn() && isAdminOrStaff(resource.data.establishment_id));
       allow create: if (isAdminOrStaff(request.resource.data.establishment_id)
-        && stringLen(request.resource.data.name, 2, 120)
+        && stringLen(request.resource.data.get('nome', request.resource.data.get('name', '')), 2, 120)
         && hasRateLimit());
       allow update, delete: if (isAdminOrStaff(resource.data.establishment_id)
         && hasRateLimit());
@@ -429,7 +518,8 @@ service cloud.firestore {
 
     match /appointments/{appId} {
       allow read: if isSignedIn() && (
-        isAdminOrStaff(resource.data.establishment_id) ||
+        isAdminOfEstablishment(resource.data.establishment_id) ||
+        isAssignedStaffAppointment(resource.data) ||
         isOwnerAppointment()
       );
 
@@ -438,26 +528,30 @@ service cloud.firestore {
       allow create: if false;
 
       allow update: if isSignedIn() && (
-        isAdminOrStaff(resource.data.establishment_id) ||
+        isAdminOfEstablishment(resource.data.establishment_id) ||
+        isAssignedStaffAppointment(resource.data) ||
         (
           isOwnerAppointment()
           && request.resource.data.status == 'cancelled'
           && changedKeysOnlyAllowed(['status', 'cancelled_at', 'cancelled_by', 'cancelled_via'])
         )
       ) && (
-        request.resource.data.total_duration <= 720
+        request.resource.data.get('total_duration', 0) is number &&
+        request.resource.data.get('total_duration', 0) >= 0 &&
+        request.resource.data.get('total_duration', 0) <= 720
       ) && (
-        request.resource.data.total_price >= 0 &&
-        request.resource.data.total_price <= 99999.99
+        request.resource.data.get('total_price', 0) is number &&
+        request.resource.data.get('total_price', 0) >= 0 &&
+        request.resource.data.get('total_price', 0) <= 99999.99
       ) && (
-        request.resource.data.services is list &&
-        request.resource.data.services.size() <= 20
+        request.resource.data.get('services', []) is list &&
+        request.resource.data.get('services', []).size() <= 20
       ) && hasRateLimit();
 
-      allow delete: if isSignedIn() && (
-        isAdminOrStaff(resource.data.establishment_id) ||
-        isOwnerAppointment()
-      ) && hasRateLimit();
+      // Agendamento é histórico operacional e financeiro: cliente cancela,
+      // mas não pode apagar. Exclusão fica restrita à administradora.
+      allow delete: if isAdminOfEstablishment(resource.data.establishment_id)
+        && hasRateLimit();
     }
   }
 }

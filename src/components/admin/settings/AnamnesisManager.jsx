@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { 
   ClipboardList, 
   Plus, 
@@ -26,6 +26,7 @@ import { anamnesisService } from '../../../services/anamnesisService';
 import { motion, AnimatePresence } from 'framer-motion';
 import { format } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
+import { publicAppOrigin } from '../../../utils/appUrl';
 
 const PREDEFINED_TEMPLATES = [
   {
@@ -89,19 +90,8 @@ export default function AnamnesisManager({ establishment, user, allAppointments 
   // Estado para exclusão personalizada
   const [deleteConfirm, setDeleteConfirm] = useState({ open: false, id: null, nome: '' });
 
-  useEffect(() => {
-    if (establishment?.id) {
-      loadTemplates();
-    }
-  }, [establishment?.id]);
-
-  useEffect(() => {
-    if (isSendModalOpen && establishment?.id && selectedTemplate?.id) {
-      loadRecentResponses();
-    }
-  }, [isSendModalOpen, establishment?.id, selectedTemplate?.id]);
-
-  const loadRecentResponses = async () => {
+  const loadRecentResponses = useCallback(async () => {
+    if (!establishment?.id || !selectedTemplate?.id) return;
     setLoadingResponses(true);
     try {
       // Busca todas as respostas do estabelecimento para este template
@@ -122,14 +112,23 @@ export default function AnamnesisManager({ establishment, user, allAppointments 
     } finally {
       setLoadingResponses(false);
     }
-  };
+  }, [establishment?.id, selectedTemplate?.id]);
 
-  const loadTemplates = async () => {
+  const loadTemplates = useCallback(async () => {
+    if (!establishment?.id) return;
     setLoading(true);
     const data = await anamnesisService.getTemplates(establishment.id);
     setTemplates(data || []);
     setLoading(false);
-  };
+  }, [establishment?.id]);
+
+  useEffect(() => {
+    loadTemplates();
+  }, [loadTemplates]);
+
+  useEffect(() => {
+    if (isSendModalOpen) loadRecentResponses();
+  }, [isSendModalOpen, loadRecentResponses]);
 
   const handleCreateNew = () => {
     setShowPredefinedCards(true);
@@ -147,7 +146,7 @@ export default function AnamnesisManager({ establishment, user, allAppointments 
     setIsModalOpen(true);
   };
 
-  const usePredefined = (preTemplate) => {
+  const importPredefinedTemplate = (preTemplate) => {
     setEditingTemplate({
       ...preTemplate,
       id: null // Garante que será um novo documento ao salvar
@@ -245,7 +244,7 @@ export default function AnamnesisManager({ establishment, user, allAppointments 
       return;
     }
 
-    const baseUrl = window.location.origin;
+    const baseUrl = publicAppOrigin;
     const formUrl = `${baseUrl}/${establishment.slug}/anamnese/${client.latest_appointment_id}?templateId=${template.id}`;
     
     const message = encodeURIComponent(`Olá ${client.user_nome}! ✨ Para melhor atendê-la, pedimos que preencha sua ficha de anamnese antes do seu atendimento: ${formUrl}`);
@@ -492,7 +491,7 @@ export default function AnamnesisManager({ establishment, user, allAppointments 
               
               <h3 className="text-xl font-black text-slate-900 uppercase tracking-tight mb-2">Excluir Ficha?</h3>
               <p className="text-sm text-slate-500 font-medium mb-8 leading-relaxed">
-                Tem certeza que deseja excluir a ficha <span className="font-black text-slate-800">"{deleteConfirm.nome}"</span>? Esta ação não pode ser desfeita.
+                Tem certeza que deseja excluir a ficha <span className="font-black text-slate-800">&quot;{deleteConfirm.nome}&quot;</span>? Esta ação não pode ser desfeita.
               </p>
 
               <div className="flex flex-col gap-3">
@@ -617,7 +616,7 @@ export default function AnamnesisManager({ establishment, user, allAppointments 
                               <button 
                                 onClick={(e) => {
                                   e.stopPropagation();
-                                  usePredefined(model);
+                                  importPredefinedTemplate(model);
                                 }}
                                 className="bg-pink-600 text-white px-4 py-2 rounded-xl font-black uppercase tracking-widest text-[9px] shadow-lg shadow-pink-200 animate-in zoom-in-95 duration-300"
                               >
@@ -665,7 +664,7 @@ export default function AnamnesisManager({ establishment, user, allAppointments 
                     </div>
 
                     <button 
-                      onClick={() => usePredefined(previewingTemplate)}
+                      onClick={() => importPredefinedTemplate(previewingTemplate)}
                       className="w-full mt-6 bg-slate-900 text-white p-5 rounded-[2rem] font-black uppercase tracking-widest text-[11px] shadow-xl hover:bg-pink-600 transition-all flex items-center justify-center gap-3"
                     >
                       <Check size={20} strokeWidth={3} />

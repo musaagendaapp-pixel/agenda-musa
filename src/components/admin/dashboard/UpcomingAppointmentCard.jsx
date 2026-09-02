@@ -1,5 +1,5 @@
-import React, { useState, useEffect } from 'react';
-import { format, differenceInMinutes, differenceInHours, differenceInDays } from 'date-fns';
+import React from 'react';
+import { format } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
 import { Clock, User, Sparkles, ChevronRight } from 'lucide-react';
 import { motion } from 'framer-motion';

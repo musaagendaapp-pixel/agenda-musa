@@ -9,7 +9,6 @@ import {
   LogOut,
   Users,
   Sparkles,
-  Instagram,
   CreditCard,
   Store,
   Lock,
@@ -17,8 +16,7 @@ import {
   Bell
 } from 'lucide-react';
 
-const SidebarContent = ({ view, setView, logout, establishment, profileInfo, menuItems: propMenuItems, userRole }) => {
-  const userPlan = establishment?.plan || establishment?.subscription?.plan || 'bronze';
+const SidebarContent = ({ view, setView, logout, profileInfo, menuItems: propMenuItems, userRole }) => {
   const isSubscriptionView = view === 'assinatura' || view === 'planos_assinatura';
 
   const defaultMenuItems = [

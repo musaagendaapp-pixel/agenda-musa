@@ -1,11 +1,10 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { 
   MessageSquare, 
   Plus, 
   Search, 
   User, 
   X, 
-  Send, 
   Users, 
   Trash2, 
   Pencil, 
@@ -30,23 +29,23 @@ export default function ReminderManager({ establishment, allAppointments = [] })
   const [deleteConfirm, setDeleteConfirm] = useState({ open: false, id: null, title: '' });
   const [showExamples, setShowExamples] = useState(false);
 
-  useEffect(() => {
-    if (establishment?.id) {
-      loadReminders();
-    }
-  }, [establishment?.id]);
-
-  const loadReminders = async () => {
+  const establishmentId = establishment?.id;
+  const loadReminders = useCallback(async () => {
+    if (!establishmentId) return;
     setLoading(true);
     try {
-      const data = await reminderService.getReminders(establishment.id);
+      const data = await reminderService.getReminders(establishmentId);
       setReminders(data);
     } catch (error) {
       console.error("Erro ao carregar lembretes:", error);
     } finally {
       setLoading(false);
     }
-  };
+  }, [establishmentId]);
+
+  useEffect(() => {
+    loadReminders();
+  }, [loadReminders]);
 
   const handleSave = async (e) => {
     e.preventDefault();
@@ -204,7 +203,7 @@ export default function ReminderManager({ establishment, allAppointments = [] })
 
               <h3 className="text-xl font-black text-slate-900 uppercase tracking-tight mb-3 line-clamp-1">{r.titulo}</h3>
               <p className="text-sm text-slate-500 font-medium mb-6 flex-1 line-clamp-4 leading-relaxed italic">
-                "{r.mensagem}"
+                &quot;{r.mensagem}&quot;
               </p>
 
               <div className="grid grid-cols-2 gap-3 pt-4 border-t border-slate-50">
@@ -318,14 +317,14 @@ export default function ReminderManager({ establishment, allAppointments = [] })
                                 <div>
                                   <p className="text-[10px] font-black text-slate-800 uppercase tracking-tight mb-1">Pós-Procedimento:</p>
                                   <p className="text-[11px] text-slate-500 font-medium leading-relaxed italic bg-white p-2 rounded-xl border border-slate-100">
-                                    "Olá {"{nome}"}! Como está o resultado do seu {"{serviço}"} realizado no dia {"{data}"}? Equipe {"{estética}"} ✨"
+                                    &quot;Olá {'{nome}'}! Como está o resultado do seu {'{serviço}'} realizado no dia {'{data}'}? Equipe {'{estética}'} ✨&quot;
                                   </p>
                                 </div>
                                 
                                 <div>
                                   <p className="text-[10px] font-black text-slate-800 uppercase tracking-tight mb-1">Promoção / Aviso:</p>
                                   <p className="text-[11px] text-slate-500 font-medium leading-relaxed italic bg-white p-2 rounded-xl border border-slate-100">
-                                    "Oi {"{nome}"}! Temos uma novidade aqui na {"{estética}"} para você que já realizou {"{serviço}"} com a gente!"
+                                    &quot;Oi {'{nome}'}! Temos uma novidade aqui na {'{estética}'} para você que já realizou {'{serviço}'} com a gente!&quot;
                                   </p>
                                 </div>
                               </div>
@@ -498,7 +497,7 @@ export default function ReminderManager({ establishment, allAppointments = [] })
               
               <h3 className="text-xl font-black text-slate-900 uppercase tracking-tight mb-2">Excluir Lembrete?</h3>
               <p className="text-sm text-slate-500 font-medium mb-8 leading-relaxed">
-                Tem certeza que deseja excluir o lembrete <span className="font-black text-slate-800">"{deleteConfirm.title}"</span>?
+                Tem certeza que deseja excluir o lembrete <span className="font-black text-slate-800">&quot;{deleteConfirm.title}&quot;</span>?
               </p>
 
               <div className="flex flex-col gap-3">

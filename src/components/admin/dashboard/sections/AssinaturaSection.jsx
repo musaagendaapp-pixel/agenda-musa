@@ -1,7 +1,7 @@
 import React from 'react';
 import { format, differenceInCalendarDays } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
-import { Info, CheckCircle, Check, Crown, CreditCard, AlertTriangle } from 'lucide-react';
+import { Info, CheckCircle, Check, CreditCard } from 'lucide-react';
 import { subscriptionService } from '../../../../services/subscriptionService';
 
 const safeToDate = (dateObj) => {
@@ -42,33 +42,32 @@ const AssinaturaSection = ({
         : 'bg-amber-100 text-amber-600';
 
     const prazoLabel = isActive
-      ? `Sua assinatura renova em ${format(safeToDate(periodoEnd), "dd 'de' MMMM", { locale: ptBR })}`
+      ? `Sua próxima cobrança automática está prevista para ${format(safeToDate(periodoEnd), "dd 'de' MMMM", { locale: ptBR })}`
       : isCancelled
         ? `Seu acesso será encerrado em ${format(safeToDate(periodoEnd), "dd 'de' MMMM", { locale: ptBR })}. Após essa data, sua conta voltará para o plano básico.`
         : `Seu período de teste termina em ${format(safeToDate(trialEndsAt), "dd 'de' MMMM", { locale: ptBR })}`;
 
     const prazoCurto = isActive
-      ? `Renova em ${format(safeToDate(periodoEnd), "dd 'de' MMM", { locale: ptBR })}`
+      ? `Cobrança em ${format(safeToDate(periodoEnd), "dd 'de' MMM", { locale: ptBR })}`
       : isCancelled
         ? `Vence em ${format(safeToDate(periodoEnd), "dd 'de' MMM", { locale: ptBR })}`
         : `Termina em ${format(safeToDate(trialEndsAt), "dd 'de' MMM", { locale: ptBR })}`;
 
     return (
       <div className="space-y-8 animate-in fade-in zoom-in-95 duration-500">
-        <div className="rounded-[2rem] border-2 border-amber-200 bg-gradient-to-r from-amber-50 to-yellow-50 p-5 flex flex-col md:flex-row md:items-start gap-4 shadow-sm">
-          <div className="w-11 h-11 shrink-0 rounded-2xl bg-amber-100 text-amber-600 flex items-center justify-center">
-            <AlertTriangle size={22} />
+        <div className="rounded-[2rem] border-2 border-emerald-200 bg-gradient-to-r from-emerald-50 to-green-50 p-5 flex flex-col md:flex-row md:items-start gap-4 shadow-sm">
+          <div className="w-11 h-11 shrink-0 rounded-2xl bg-emerald-100 text-emerald-600 flex items-center justify-center">
+            <CheckCircle size={22} />
           </div>
           <div className="flex-1 space-y-1">
-            <p className="text-[10px] font-black uppercase tracking-[0.2em] text-amber-700">
-              Informação Importante sobre Renovação
+            <p className="text-[10px] font-black uppercase tracking-[0.2em] text-emerald-700">
+              Renovação automática
             </p>
-            <p className="text-sm font-bold text-amber-900">
-              A renovação atual é realizada via pagamento mensal manual (Checkout Mercado Pago).
+            <p className="text-sm font-bold text-emerald-900">
+              O Mercado Pago realiza a cobrança mensal automaticamente no cartão autorizado.
             </p>
-            <p className="text-xs font-bold text-amber-800/80">
-              O débito automático (assinatura recorrente real do cartão) está na fase final de integração
-              e será liberado nas próximas atualizações sem custo adicional.
+            <p className="text-xs font-bold text-emerald-800/80">
+              Você pode cancelar quando quiser e continua com acesso até o fim do período já pago.
             </p>
           </div>
         </div>
@@ -90,7 +89,7 @@ const AssinaturaSection = ({
               <p className="text-gray-500 font-medium max-w-2xl">
                 {isCancelled
                   ? 'Sua assinatura foi cancelada. Você ainda pode usar todos os recursos até o final do período pago.'
-                  : 'Aqui voce acompanha status, uso do plano, limite mensal e as opcoes de upgrade em um lugar so.'}
+                  : 'Aqui você acompanha status, uso do plano, limite mensal e as opções de upgrade em um só lugar.'}
               </p>
               <p className={`text-sm font-bold ${isCancelled ? 'text-red-600' : 'text-gray-500'}`}>
                 {prazoLabel}
@@ -106,7 +105,7 @@ const AssinaturaSection = ({
                     onClick={() => setView('planos_assinatura')}
                     className="px-6 py-3 bg-pink-600 text-white rounded-2xl font-black uppercase tracking-widest text-[11px] hover:bg-pink-700 transition-all active:scale-95 shadow-lg shadow-pink-100"
                   >
-                    {podeRenovar ? 'Renovar / Pagar Agora' : 'Ver Planos'}
+                    {podeRenovar ? 'Ver ou alterar plano' : 'Ver Planos'}
                   </button>
                 );
               })()}
@@ -155,25 +154,25 @@ const AssinaturaSection = ({
                   ? 'Assinatura liberada para uso'
                   : isCancelled
                     ? 'Seu sistema será bloqueado ao vencer'
-                    : 'Periodo gratuito ativo'}
+                    : 'Período gratuito ativo'}
               </p>
             </div>
 
             <div className="rounded-[2rem] border border-gray-100 bg-gray-50/70 p-5">
-              <p className="text-[10px] font-black uppercase tracking-widest text-gray-500">Uso do Mes</p>
+              <p className="text-[10px] font-black uppercase tracking-widest text-gray-500">Uso do Mês</p>
               <p className="mt-4 text-2xl font-black text-gray-900">
                 {monthlyAppointmentsCount}
                 {monthlyPlanLimit ? `/${monthlyPlanLimit}` : ''}
               </p>
               <p className="mt-1 text-xs font-bold text-gray-500">
                 {monthlyPlanLimit
-                  ? 'Agendamentos consumidos no periodo atual'
+                  ? 'Agendamentos consumidos no período atual'
                   : 'Agendamentos com uso ilimitado'}
               </p>
             </div>
 
             <div className="rounded-[2rem] border border-gray-100 bg-gray-50/70 p-5">
-              <p className="text-[10px] font-black uppercase tracking-widest text-gray-500">Renovacao</p>
+              <p className="text-[10px] font-black uppercase tracking-widest text-gray-500">Renovação</p>
               <p className={`mt-4 text-2xl font-black ${isCancelled ? 'text-red-600' : 'text-gray-900'}`}>
                 {isActive ? 'Mensal' : isCancelled ? 'Encerrando' : 'Teste'}
               </p>
@@ -199,12 +198,12 @@ const AssinaturaSection = ({
                       Limite do Plano Essencial
                     </p>
                     <p className={`mt-1 text-sm font-bold ${usagePercent >= 90 ? 'text-red-700' : 'text-blue-700'}`}>
-                      Voce usou {monthlyAppointmentsCount} de {monthlyPlanLimit} agendamentos neste mes.
+                      Você usou {monthlyAppointmentsCount} de {monthlyPlanLimit} agendamentos neste mês.
                     </p>
                     <p className={`text-xs font-bold mt-1 opacity-80 ${
                       usagePercent >= 90 ? 'text-red-700' : 'text-blue-700'
                     }`}>
-                      Utilizacao atual: {usagePercent}% do limite mensal.
+                      Utilização atual: {usagePercent}% do limite mensal.
                     </p>
                   </div>
                 </div>
@@ -241,10 +240,10 @@ const AssinaturaSection = ({
                 <div>
                   <p className="text-[10px] font-black uppercase tracking-widest text-emerald-600">Uso Ilimitado</p>
                   <p className="mt-1 text-sm font-bold text-emerald-700">
-                    Seu plano atual nao possui limite mensal de agendamentos.
+                    Seu plano atual não possui limite mensal de agendamentos.
                   </p>
                   <p className="text-xs font-bold text-emerald-700/80 mt-1">
-                    Voce pode seguir usando todos os recursos liberados pelo seu plano.
+                    Você pode seguir usando todos os recursos liberados pelo seu plano.
                   </p>
                 </div>
               </div>
@@ -257,6 +256,7 @@ const AssinaturaSection = ({
 
   // View: Planos de Assinatura (ou assinatura sem subscription ativa)
   if (view === 'planos_assinatura' || (view === 'assinatura' && !hasActiveSubscription)) {
+    const hasPaidSubscription = ['active', 'cancelled'].includes(establishment?.subscription?.status);
     const handleAssinar = async (plan) => {
       try {
         showToast(`Iniciando checkout do plano ${plan.name}...`);
@@ -267,6 +267,9 @@ const AssinaturaSection = ({
         );
         if (pref.init_point) {
           window.location.href = pref.init_point;
+        } else if (pref.updated) {
+          showToast(`Plano alterado para ${plan.name}. A próxima cobrança já foi atualizada.`, 'success');
+          setView('assinatura');
         }
       } catch (error) {
         console.error('Erro completo:', error);
@@ -276,20 +279,19 @@ const AssinaturaSection = ({
 
     return (
       <div className="space-y-8 animate-in fade-in zoom-in-95 duration-500">
-        <div className="rounded-[2rem] border-2 border-amber-200 bg-gradient-to-r from-amber-50 to-yellow-50 p-5 flex flex-col md:flex-row md:items-start gap-4 shadow-sm">
-          <div className="w-11 h-11 shrink-0 rounded-2xl bg-amber-100 text-amber-600 flex items-center justify-center">
-            <AlertTriangle size={22} />
+        <div className="rounded-[2rem] border-2 border-emerald-200 bg-gradient-to-r from-emerald-50 to-green-50 p-5 flex flex-col md:flex-row md:items-start gap-4 shadow-sm">
+          <div className="w-11 h-11 shrink-0 rounded-2xl bg-emerald-100 text-emerald-600 flex items-center justify-center">
+            <CheckCircle size={22} />
           </div>
           <div className="flex-1 space-y-1">
-            <p className="text-[10px] font-black uppercase tracking-[0.2em] text-amber-700">
-              Informação Importante — Renovação Mensal
+            <p className="text-[10px] font-black uppercase tracking-[0.2em] text-emerald-700">
+              Assinatura automática mensal
             </p>
-            <p className="text-sm font-bold text-amber-900">
-              Os pagamentos são processados de forma mensal via Checkout Mercado Pago (PIX, Cartão, Boleto).
+            <p className="text-sm font-bold text-emerald-900">
+              Autorize uma vez no Mercado Pago e o plano será renovado automaticamente todos os meses.
             </p>
-            <p className="text-xs font-bold text-amber-800/80">
-              O débito automático recorrente direto no cartão (assinatura automática) está na fase final de
-              homologação e será liberado em breve como melhoria gratuita para todos os planos.
+            <p className="text-xs font-bold text-emerald-800/80">
+              Cobrança segura no cartão cadastrado, com cancelamento disponível a qualquer momento.
             </p>
           </div>
         </div>
@@ -300,12 +302,12 @@ const AssinaturaSection = ({
               Planos de Assinatura
             </p>
             <h2 className="text-4xl font-black text-gray-900 tracking-tight mt-2">
-              {hasActiveSubscription ? 'Upgrade de Plano' : 'Escolha Seu Plano'}
+              {hasPaidSubscription ? 'Alterar seu plano' : 'Escolha Seu Plano'}
             </h2>
             <p className="text-gray-500 font-medium max-w-xl mt-2">
-              {hasActiveSubscription
-                ? 'Escolha um plano superior para liberar mais recursos e agendamentos ilimitados.'
-                : 'Seu teste gratuito esta ativo. Escolha um plano para continuar usando todos os recursos sem interrupcao.'}
+              {hasPaidSubscription
+                ? 'Escolha outro plano para ajustar os recursos da sua assinatura automática.'
+                : 'Seu teste gratuito está ativo. Escolha um plano para continuar usando todos os recursos sem interrupção.'}
             </p>
           </div>
           {hasActiveSubscription && (
@@ -382,7 +384,7 @@ const AssinaturaSection = ({
                     }`}
                     onClick={() => handleAssinar(plan)}
                   >
-                    {ehPlanoAtual ? 'Renovar / Estender Plano' : 'Assinar Agora'}
+                    {ehPlanoAtual ? 'Alterar assinatura' : 'Assinar com renovação automática'}
                   </button>
                 </div>
               </div>

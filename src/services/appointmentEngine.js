@@ -102,6 +102,29 @@ export const getBusySlotsFromAppointment = (appData) => {
   return slots;
 };
 
+/**
+ * Remove horários que se sobrepõem a outro atendimento ativo da MESMA cliente.
+ * A agenda pública não expõe os atendimentos de outras pessoas, mas o cliente
+ * autenticado pode consultar os próprios e, assim, não recebe horários que o
+ * servidor inevitavelmente recusaria na confirmação.
+ */
+export const filterSlotsWithCustomerConflicts = (slots, candidateDuration, customerAppointments = []) => {
+  const duration = Number(candidateDuration || 0);
+  if (!Number.isFinite(duration) || duration <= 0 || customerAppointments.length === 0) {
+    return slots;
+  }
+
+  const occupiedPeriods = customerAppointments
+    .filter((appointment) => BLOCKED_STATUSES.includes(appointment.status))
+    .flatMap((appointment) => getBusySlotsFromAppointment(appointment))
+    .map((slot) => ({ start: slot.start, end: slot.end }));
+
+  return slots.filter((slotStart) => {
+    const slotEnd = addMinutes(slotStart, duration);
+    return !occupiedPeriods.some(({ start, end }) => slotStart < end && slotEnd > start);
+  });
+};
+
 // ============================================================
 //  INTERFACE PRINCIPAL — CALCULA SLOTS DISPONÍVEIS
 // ============================================================
@@ -259,10 +282,7 @@ export function calculateAvailableSlotsEngine(date, serviceAssignments, options 
 
     for (let i = 0; i < sortedAssignments.length; i++) {
       const assignment = sortedAssignments[i];
-      const nextAssignment = sortedAssignments[i + 1];
-
       const profId = normalizeProfId(assignment.professionalId);
-      const nextProfId = nextAssignment ? normalizeProfId(nextAssignment.professionalId) : null;
 
       const serviceDur = Number(assignment.service?.duracao || assignment.service?.duration || 30);
       const slotStart = new Date(sequenceTimeCursor);
@@ -278,17 +298,10 @@ export function calculateAvailableSlotsEngine(date, serviceAssignments, options 
       }
 
       const busySlots = professionalBusySlots[profId] || [];
-      const isSameProfNext = profId === nextProfId;
-
       const conflict = busySlots.find((busy) => {
         const isBreak = !!busy.isBreak;
-        const effectiveBuffer = (isSameProfNext || isBreak) ? 0 : bufferTime;
-
         // Intervalos/pausas NÃO geram buffer no fim (são bloqueios fixos).
         const busyEndWithBuffer = isBreak ? busy.end : addMinutes(busy.end, bufferTime);
-
-        // Buffer só no slot candidato se o próximo for profissional DIFERENTE.
-        const slotEndWithBuffer = addMinutes(slotEnd, effectiveBuffer);
 
         // REGRA 8: candidateStart < busyEnd AND candidateEnd > busyStart
         return slotStart < busyEndWithBuffer && slotEnd > busy.start;

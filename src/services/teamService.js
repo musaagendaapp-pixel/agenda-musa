@@ -14,7 +14,7 @@ if (import.meta.env.VITE_USE_FUNCTIONS_EMULATOR === "true") {
 const createStaffAccountFn = httpsCallable(functions, "createStaffAccount");
 const deleteStaffAccountFn = httpsCallable(functions, "deleteStaffAccount");
 
-export const createManagedStaffAccount = async (memberData, establishment) => {
+export const createManagedStaffAccount = async (memberData) => {
   try {
     const result = await createStaffAccountFn({
       nome: memberData.nome,
@@ -71,7 +71,9 @@ export const completeProfessionalFirstAccess = async (uid, professionalId, newPa
       console.log('[regra 3] hasRateLimit() → depende de doc users/' + uid + ' EXISTIR.');
       console.log('💡 MODO DEBUG adicionado na regra: isSignedIn() && resource.data.auth_uid==request.auth.uid || DEBUG fallback');
       console.groupEnd();
-    } catch (eDiag) {}
+    } catch (eDiag) {
+      // Diagnóstico opcional: não bloqueia a atualização da senha.
+    }
 
     console.log('🔐 1/3 updatePassword do Firebase Auth...');
     await updatePassword(currentUser, newPassword);

@@ -37,21 +37,6 @@ const AppointmentCalendar = ({ appointments, selectedDate, onDateSelect }) => {
     });
   };
 
-  const getStatusColor = (status) => {
-    const normalized = normalizeStatus(status);
-    switch (normalized) {
-      case APPOINTMENT_STATUS.COMPLETED:
-        return 'bg-blue-500';
-      case APPOINTMENT_STATUS.CANCELLED:
-        return 'bg-red-500';
-      case APPOINTMENT_STATUS.SCHEDULED:
-      case APPOINTMENT_STATUS.CONFIRMED:
-        return 'bg-pink-500';
-      default:
-        return 'bg-gray-400';
-    }
-  };
-
   const nextMonth = () => setViewDate(addMonths(viewDate, 1));
   const prevMonth = () => setViewDate(subMonths(viewDate, 1));
 

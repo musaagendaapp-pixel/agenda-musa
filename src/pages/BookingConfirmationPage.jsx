@@ -6,24 +6,19 @@ import {
   CheckCircle2, 
   Calendar, 
   Clock3, 
-  CreditCard, 
-  ShieldCheck, 
-  Info, 
   ArrowLeft, 
   MessageCircle, 
   PlusCircle,
   CalendarDays,
   Sparkles,
   User,
-  AlertTriangle,
-  ArrowRight
+  AlertTriangle
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { createAppointment, getServices } from '../services/appointmentService';
 import { getEstablishmentBySlug } from '../services/establishmentService';
 import { db } from '../services/firebase';
 import { doc, getDoc } from 'firebase/firestore';
-import { motion, AnimatePresence } from 'framer-motion';
 
 export default function BookingConfirmationPage() {
   const { slug } = useParams();
@@ -47,12 +42,17 @@ export default function BookingConfirmationPage() {
   const [isPolicyAccepted, setIsPolicyAccepted] = useState(false);
   const [bookingSuccess, setBookingSuccess] = useState(false);
   const [conflictError, setConflictError] = useState(false);
+  const [bookingError, setBookingError] = useState(null);
   const [confirmedAppointment, setConfirmedAppointment] = useState(null);
   const [professional, setProfessional] = useState(null);
   const [assignedProfessionals, setAssignedProfessionals] = useState({}); // Mapa de professionalId -> dados do prof
   const [observacoes, setObservacoes] = useState(''); // Campo de observações do cliente
 
   const selectedDate = useMemo(() => selectedDateStr ? new Date(selectedDateStr) : null, [selectedDateStr]);
+  const isOwnEstablishment = user?.tipo === 'admin' && establishment && (
+    user.establishment_id === establishment.id ||
+    establishment.owner_id === user.uid
+  );
 
   const selectedServices = useMemo(() => {
     if (!selectedServicesIds || services.length === 0) return [];
@@ -106,11 +106,11 @@ export default function BookingConfirmationPage() {
             if (id === 'owner') {
               profsData[id] = {
                 id: 'owner',
-                nome: estData.nome || 'Profissional Principal',
+                nome: estData.professionalName || estData.professional_name || estData.nome || estData.name || 'Profissional Principal',
                 cargo: 'Especialista Principal'
               };
             } else {
-              const profDoc = await getDoc(doc(db, "professionals", id));
+              const profDoc = await getDoc(doc(db, "public_professionals", id));
               if (profDoc.exists()) {
                 profsData[id] = { id: profDoc.id, ...profDoc.data() };
               }
@@ -122,13 +122,13 @@ export default function BookingConfirmationPage() {
           if (professionalId === 'owner') {
             const owner = {
               id: 'owner',
-              nome: estData.nome || 'Profissional Principal',
+              nome: estData.professionalName || estData.professional_name || estData.nome || estData.name || 'Profissional Principal',
               cargo: 'Especialista Principal'
             };
             setProfessional(owner);
             setAssignedProfessionals({ owner });
           } else {
-            const profDoc = await getDoc(doc(db, "professionals", professionalId));
+            const profDoc = await getDoc(doc(db, "public_professionals", professionalId));
             if (profDoc.exists()) {
               const pData = { id: profDoc.id, ...profDoc.data() };
               setProfessional(pData);
@@ -157,6 +157,7 @@ export default function BookingConfirmationPage() {
     }
 
     try {
+      setBookingError(null);
       setLoading(true);
 
       const start = selectedDate;
@@ -243,7 +244,16 @@ export default function BookingConfirmationPage() {
       if (error.code === 'SLOT_TAKEN') {
         setConflictError(true);
       } else {
-        alert('Erro ao confirmar. Tente novamente.');
+        const rawMessage = String(error?.message || 'Não foi possível confirmar o agendamento. Tente novamente.');
+        const isPermissionError = error?.code === 'functions/permission-denied'
+          || error?.code === 'permission-denied'
+          || rawMessage.includes('[403]')
+          || rawMessage.toLowerCase().includes('sem permissão');
+        setBookingError({
+          title: isPermissionError ? 'Agendamento não permitido' : 'Não foi possível agendar',
+          message: rawMessage,
+          isPermissionError
+        });
       }
     } finally {
       setLoading(false);
@@ -380,6 +390,68 @@ export default function BookingConfirmationPage() {
     );
   }
 
+  if (bookingError) {
+    return (
+      <div className="mx-auto max-w-2xl px-4 py-10 animate-in fade-in zoom-in duration-500">
+        <div className="rounded-[2.5rem] border-2 border-rose-100 bg-white p-8 text-center shadow-2xl shadow-slate-200 sm:p-10">
+          <div className="mx-auto flex h-20 w-20 items-center justify-center rounded-[1.75rem] bg-rose-50 text-rose-500 sm:h-24 sm:w-24">
+            <AlertTriangle size={48} />
+          </div>
+          <p className="mt-7 text-[10px] font-black uppercase tracking-[0.25em] text-rose-500">
+            Não foi possível continuar
+          </p>
+          <h1 className="mt-2 text-2xl font-black tracking-tight text-slate-900 sm:text-3xl">
+            {bookingError.title}
+          </h1>
+          <p className="mx-auto mt-4 max-w-md font-medium leading-relaxed text-slate-500">
+            {bookingError.message}
+          </p>
+          <div className="mt-8 flex flex-col gap-3">
+            <button
+              type="button"
+              onClick={() => navigate(`/${slug}`)}
+              className="flex w-full items-center justify-center rounded-2xl bg-slate-950 py-4 text-sm font-black text-white transition-colors hover:bg-slate-800"
+            >
+              Voltar ao minisite
+            </button>
+            <button
+              type="button"
+              onClick={() => setBookingError(null)}
+              className="flex w-full items-center justify-center rounded-2xl bg-slate-100 py-4 text-sm font-bold text-slate-600 transition-colors hover:bg-slate-200"
+            >
+              Rever o agendamento
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (isOwnEstablishment) {
+    return (
+      <div className="mx-auto max-w-2xl px-4 py-10 animate-in fade-in zoom-in duration-500">
+        <div className="rounded-[3rem] border-2 border-amber-100 bg-white p-10 text-center shadow-2xl shadow-slate-200">
+          <div className="mx-auto flex h-24 w-24 items-center justify-center rounded-full bg-amber-50 text-amber-500">
+            <AlertTriangle size={56} />
+          </div>
+          <h1 className="mt-7 text-3xl font-black tracking-tight text-slate-900">
+            Agendamento não permitido
+          </h1>
+          <p className="mt-4 font-medium leading-relaxed text-slate-500">
+            A dona não pode agendar como cliente no próprio estabelecimento. Para criar um atendimento de teste ou manual, use a Agenda administrativa.
+          </p>
+          <button
+            type="button"
+            onClick={() => navigate('/admin')}
+            className="mt-8 flex w-full items-center justify-center gap-2 rounded-2xl bg-slate-950 py-4 text-sm font-black text-white transition-colors hover:bg-slate-800"
+          >
+            Voltar ao painel administrativo
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   if (bookingSuccess) {
     return (
       <div className="mx-auto max-w-2xl px-4 py-10 animate-in fade-in zoom-in duration-500">
@@ -503,11 +575,11 @@ export default function BookingConfirmationPage() {
             )}
 
             <button
-              onClick={() => navigate(`/${slug}/agenda`)}
+              onClick={() => navigate(['admin', 'staff'].includes(user?.tipo) ? '/admin' : `/${slug}/agenda`)}
               className="flex w-full items-center justify-center gap-2 rounded-2xl bg-slate-100 py-4 text-sm font-bold text-slate-600 transition-all hover:bg-slate-200"
             >
               <CalendarDays size={18} />
-              <span>Ver meus agendamentos</span>
+              <span>{['admin', 'staff'].includes(user?.tipo) ? 'Voltar ao painel administrativo' : 'Ver meus agendamentos'}</span>
             </button>
 
             <button

@@ -1,6 +1,7 @@
 import React from 'react';
 import { Plus, Lock, Users, Pencil, ExternalLink, Trash2, Camera } from 'lucide-react';
 import ProfessionalAvatar from '../ProfessionalAvatar';
+import { buildPublicUrl } from '../../../../utils/appUrl';
 
 const EquipeSection = ({
   hasAccess,
@@ -45,8 +46,6 @@ const EquipeSection = ({
         <button
           onClick={() => {
             const teamLimit = userPlan === 'bronze' ? 1 : userPlan === 'silver' ? 3 : 7;
-            const currentTeamCount = team.length + 1;
-
             if (!hasAccess('equipe')) {
               showToast(
                 `Seu plano ${PLANS.find(p => p.id === userPlan)?.name} atingiu o limite de ${teamLimit} membros!`,
@@ -152,7 +151,7 @@ const EquipeSection = ({
                   )}
                   <button
                     onClick={() => {
-                      const message = `Olá ${member.nome}! ✨ Seu acesso profissional no Musa Agenda está pronto.\n\n📧 Login: ${member.email}\n\nAcesse em: ${window.location.origin}/login\n\n(Caso não receba a senha, use "Esqueci minha senha" no login para criar uma nova.)`;
+                      const message = `Olá ${member.nome}! ✨ Seu acesso profissional no Musa Agenda está pronto.\n\n📧 Login: ${member.email}\n\nAcesse em: ${buildPublicUrl('login')}\n\n(Caso não receba a senha, use "Esqueci minha senha" no login para criar uma nova.)`;
                       window.open(`https://wa.me/?text=${encodeURIComponent(message)}`, '_blank');
                     }}
                     className="p-2 text-gray-300 hover:text-emerald-500 transition-colors"

@@ -1,7 +1,6 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { format, isAfter, addMinutes } from 'date-fns';
-import { ptBR } from 'date-fns/locale';
 import { 
   Calendar as CalendarIcon, 
   Clock3, 
@@ -11,14 +10,17 @@ import {
   Info, 
   MessageCircle, 
   CalendarDays,
-  CreditCard,
   AlertCircle,
   RefreshCw,
-  User
+  User,
+  MapPinned,
+  ExternalLink
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { cancelAppointment, getMyAppointments } from '../services/appointmentService';
 import { getEstablishmentBySlug } from '../services/establishmentService';
+import { db } from '../services/firebase';
+import { doc, getDoc } from 'firebase/firestore';
 
 export default function ClientAppointmentsPage() {
   const { user } = useAuth();
@@ -44,13 +46,6 @@ export default function ClientAppointmentsPage() {
       currency: 'BRL'
     }).format(Number(price || 0));
 
-  const nextAppointment = useMemo(
-    () =>
-      myAppointments
-        .filter((app) => app.status === 'ativo' && isAfter(safeToDate(app.start_time || app.data_hora), new Date()))
-        .sort((a, b) => safeToDate(a.start_time || a.data_hora) - safeToDate(b.start_time || b.data_hora))[0],
-    [myAppointments]
-  );
 
   useEffect(() => {
     async function loadInitialData() {
@@ -69,7 +64,30 @@ export default function ClientAppointmentsPage() {
 
         if (user) {
           const appointmentsData = await getMyAppointments(user.uid, estData.id);
-          setMyAppointments(appointmentsData);
+          const enrichedAppointments = await Promise.all(appointmentsData.map(async (appointment) => {
+            const storedName = String(appointment.professional_nome || appointment.professional_name || '').trim();
+            if (storedName && storedName.toLowerCase() !== 'profissional') return appointment;
+
+            const professionalId = appointment.professional_id;
+            if (professionalId && professionalId !== 'owner') {
+              try {
+                const professionalSnap = await getDoc(doc(db, 'public_professionals', professionalId));
+                const publicName = professionalSnap.exists() ? String(professionalSnap.data()?.nome || '').trim() : '';
+                if (publicName && publicName.toLowerCase() !== 'profissional') {
+                  return { ...appointment, professional_nome: publicName };
+                }
+              } catch (_error) {
+                // Agendamentos legados podem apontar para o UID da proprietária,
+                // que não possui documento em public_professionals.
+              }
+            }
+
+            return {
+              ...appointment,
+              professional_nome: estData.professionalName || estData.nome || 'Profissional',
+            };
+          }));
+          setMyAppointments(enrichedAppointments);
         } else {
           setMyAppointments([]);
         }
@@ -81,7 +99,7 @@ export default function ClientAppointmentsPage() {
     }
 
     loadInitialData();
-  }, [slug, user?.uid]);
+  }, [slug, user]);
 
   async function reloadMyAppointments() {
     if (!user || !establishment?.id) return;
@@ -177,7 +195,14 @@ export default function ClientAppointmentsPage() {
                 const isActive = app.status === 'ativo' || app.status === 'scheduled' || app.status === 'confirmado';
                 const isCompleted = app.status === 'completed';
                 const isCancelled = app.status === 'cancelled' || app.status === 'cancelado';
+                const isPastPending = isActive && !isAfter(appDate, new Date());
                 const canCancel = isActive && isAfter(appDate, new Date());
+                const professionalName = app.professional_nome
+                  || app.professional_name
+                  || (app.professional_id === 'owner' || !app.professional_id
+                    ? establishment?.professionalName || establishment?.nome
+                    : '')
+                  || 'Profissional';
 
                 return (
                   <article
@@ -207,11 +232,13 @@ export default function ClientAppointmentsPage() {
 
                         <div className="flex flex-wrap items-center gap-2 mb-3">
                           <div className={`inline-flex rounded-full px-3 py-1 text-[9px] font-black uppercase tracking-wider ${
+                            isPastPending ? 'bg-amber-100 text-amber-700 border border-amber-200' :
                             isActive ? 'bg-emerald-100 text-emerald-700 border border-emerald-200' : 
                             isCompleted ? 'bg-blue-100 text-blue-700 border border-blue-200' :
                             'bg-red-100 text-red-700 border border-red-200'
                           }`}>
-                            {isActive ? 'Confirmado' : 
+                            {isPastPending ? 'Aguardando atualização' :
+                             isActive ? 'Confirmado' :
                              isCompleted ? 'Finalizado' : 
                              'Cancelado'}
                           </div>
@@ -219,7 +246,7 @@ export default function ClientAppointmentsPage() {
                           <div className="flex items-center gap-1.5 px-2.5 py-1 bg-slate-100 rounded-full border border-slate-200">
                             <User size={10} className="text-slate-500" />
                             <span className="text-[9px] font-black text-slate-600 uppercase tracking-widest">
-                              {app.professional_nome || 'Profissional'}
+                              {professionalName}
                             </span>
                           </div>
                         </div>
@@ -318,6 +345,19 @@ export default function ClientAppointmentsPage() {
 
                           <div className="flex flex-col gap-3">
                             <p className="text-[10px] font-black uppercase tracking-widest text-slate-400">Ações</p>
+
+                            {Number.isFinite(Number(app.establishment_location?.lat)) && Number.isFinite(Number(app.establishment_location?.lng)) && (
+                              <a
+                                href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${app.establishment_location.lat},${app.establishment_location.lng}`)}`}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="flex w-full items-center justify-center gap-2 rounded-2xl bg-pink-600 py-3 text-sm font-bold text-white transition-all hover:bg-pink-700"
+                              >
+                                <MapPinned size={18} />
+                                <span>Abrir localização</span>
+                                <ExternalLink size={14} />
+                              </a>
+                            )}
                             
                             {canCancel && (
                               <button

@@ -28,7 +28,9 @@ export default function ModernLayout({
   services = []
 }) {
   const bannerUrl = settings?.bannerUrl || establishment.banner_url;
-  const description = settings?.bioText || establishment.descricao || 'Transformando beleza em arte. ✨';
+  const description = String(settings?.bioText || establishment.descricao || 'Transformando beleza em arte. ✨')
+    .trim()
+    .replace(/^Realcando\b/i, 'Realçando');
   const safePalette = palette || {
     gradient: 'from-pink-500 via-rose-500 to-amber-400',
     primary: 'bg-pink-500',
@@ -52,6 +54,21 @@ export default function ModernLayout({
     return h;
   })();
 
+  const enderecoCompleto = typeof establishment.endereco === 'string'
+    ? establishment.endereco.trim()
+    : [
+        establishment.endereco?.logradouro,
+        establishment.endereco?.numero,
+        establishment.endereco?.bairro,
+        establishment.endereco?.cidade,
+        establishment.endereco?.uf
+      ].filter(Boolean).join(', ');
+  const hasCoordinates = Number.isFinite(Number(establishment.location?.lat)) && Number.isFinite(Number(establishment.location?.lng));
+  const mapQuery = hasCoordinates ? `${establishment.location.lat},${establishment.location.lng}` : enderecoCompleto;
+  const mapUrl = mapQuery && establishment.location?.privacy !== 'after_booking'
+    ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(mapQuery)}`
+    : '';
+
   const hasServices = Array.isArray(services) && services.length > 0;
 
   return (
@@ -59,7 +76,7 @@ export default function ModernLayout({
       {/* ============ 1. HERO SECTION - ALTURA FLUIDA ============ */}
       <div className="relative w-full overflow-hidden rounded-[2.5rem] bg-white shadow-[0_30px_70px_-25px_rgba(0,0,0,0.2)] border border-slate-50">
         {/* Banner com altura fixa responsiva (NÃO %!) */}
-        <div className="relative h-52 w-full overflow-hidden sm:h-64 md:h-80 lg:h-[26rem]">
+        <div className="relative h-44 w-full overflow-hidden sm:h-52 md:h-60 lg:h-64">
           <motion.div
             initial={{ scale: 1.15, opacity: 0 }}
             animate={{ scale: 1, opacity: 1 }}
@@ -79,20 +96,8 @@ export default function ModernLayout({
           </motion.div>
 
           {/* Overlay moderno */}
-          <div className="absolute inset-0 bg-gradient-to-t from-white via-white/10 to-black/25" />
+          <div className="absolute inset-0 bg-gradient-to-t from-white/90 via-white/10 to-black/20 sm:from-white sm:to-black/25" />
 
-          {/* Badge topo-direita flutuante (Disponível Hoje) */}
-          <motion.div
-            initial={{ x: 60, opacity: 0 }}
-            animate={{ x: 0, opacity: 1 }}
-            transition={{ delay: 0.7 }}
-            className="absolute right-4 top-4 sm:right-6 sm:top-6 inline-flex items-center gap-2 rounded-full border border-white/20 bg-white/95 px-4 py-2 shadow-xl backdrop-blur-md"
-          >
-            <div className="h-2 w-2 animate-pulse rounded-full bg-emerald-500" />
-            <span className="text-[10px] font-black uppercase tracking-[0.2em] text-slate-800">
-              {settings?.openBadge || 'Disponível Hoje'}
-            </span>
-          </motion.div>
         </div>
 
         {/* 2. BRAND CARD FLUTUANTE */}
@@ -101,12 +106,12 @@ export default function ModernLayout({
             initial={{ y: 40, opacity: 0 }}
             animate={{ y: 0, opacity: 1 }}
             transition={{ delay: 0.35, type: 'spring', stiffness: 160, damping: 22 }}
-            className="-mt-16 sm:-mt-20 md:-mt-24 mx-auto max-w-3xl rounded-[2.25rem] border border-slate-100 bg-white p-6 shadow-[0_20px_60px_-15px_rgba(0,0,0,0.15)] sm:p-10"
+            className="-mt-14 sm:-mt-16 md:-mt-20 mx-auto max-w-3xl rounded-[2.25rem] border border-slate-100 bg-white p-6 shadow-[0_20px_60px_-15px_rgba(0,0,0,0.15)] sm:p-10"
           >
             {/* Logo circular com glow */}
-            <div className="relative -mt-20 mb-6 flex justify-center sm:-mt-24">
+            <div className="relative -mt-10 mb-6 flex justify-center sm:-mt-14">
               <div className={`absolute inset-0 m-auto h-32 w-32 rounded-full blur-2xl opacity-30 sm:h-40 sm:w-40 ${safePalette.primary}`} />
-              <div className="relative w-28 h-28 rounded-full p-1.5 bg-white shadow-2xl sm:w-36 sm:h-36">
+              <div className="relative h-32 w-32 rounded-full bg-slate-950 p-1 shadow-2xl sm:h-40 sm:w-40">
                 <div className="flex h-full w-full items-center justify-center overflow-hidden rounded-full bg-slate-50">
                   {establishment.logo_url ? (
                     <img
@@ -156,7 +161,7 @@ export default function ModernLayout({
               </motion.button>
 
               <div className="grid grid-cols-2 gap-3">
-                <WhatsAppButton phone={establishment.telefone} className="w-full" />
+                <WhatsAppButton phone={establishment.telefone} label="WhatsApp" className="w-full" />
                 <InstagramLink instagram={establishment.instagram} className="w-full" compact />
               </div>
             </div>
@@ -164,12 +169,19 @@ export default function ModernLayout({
 
           {/* Minimal Info Chips (Localização + Horário) */}
           <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
-            <div className="inline-flex items-center gap-2 rounded-full bg-slate-100/80 px-4 py-2">
+            <a
+              href={mapUrl || undefined}
+              target={mapUrl ? '_blank' : undefined}
+              rel={mapUrl ? 'noreferrer' : undefined}
+              aria-disabled={!mapUrl}
+              className={`inline-flex items-center gap-2 rounded-full bg-slate-100/80 px-4 py-2 ${mapUrl ? 'transition hover:bg-pink-50 hover:text-pink-700' : 'cursor-default'}`}
+            >
               <MapPin size={13} className="shrink-0 text-slate-500" />
               <span className="text-[10px] font-black uppercase tracking-[0.16em] text-slate-600 break-words">
                 {enderecoCurto}
               </span>
-            </div>
+              {mapUrl && <ArrowUpRight size={12} className="shrink-0 text-pink-500" />}
+            </a>
             <div className="inline-flex items-center gap-2 rounded-full bg-slate-100/80 px-4 py-2">
               <Clock3 size={13} className="shrink-0 text-slate-500" />
               <span className="text-[10px] font-black uppercase tracking-[0.16em] text-slate-600 break-words line-clamp-2 max-w-[70vw] sm:max-w-none">

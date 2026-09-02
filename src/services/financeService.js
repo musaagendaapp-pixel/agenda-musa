@@ -1,18 +1,34 @@
 import { db } from "./firebase";
 import { 
   collection, 
-  addDoc, 
   query, 
   where, 
   getDocs, 
   doc, 
   updateDoc, 
+  setDoc,
   Timestamp,
-  orderBy,
   getDoc
 } from "firebase/firestore";
+import { appointmentTransactionId } from './financeIdempotency';
+import { callFunction } from './firebase';
 
-export const recordAppointmentTransaction = async (appointment, establishmentIdOverride = null, paymentMethod = 'pix') => {
+export const finalizeAppointmentFinancially = async (
+  appointmentId,
+  establishmentId,
+  paymentMethod = 'pix',
+  paymentStatus = 'paid'
+) => {
+  const response = await callFunction('finalizeAppointmentCallable', {
+    appointmentId,
+    establishmentId,
+    paymentMethod,
+    paymentStatus
+  });
+  return response.data;
+};
+
+export const recordAppointmentTransaction = async (appointment, establishmentIdOverride = null, paymentMethod = 'pix', options = {}) => {
   try {
     console.log("Iniciando registro de transação financeira para o agendamento:", appointment.id);
     
@@ -30,6 +46,9 @@ export const recordAppointmentTransaction = async (appointment, establishmentIdO
     } = appointment;
 
     const finalEstablishmentId = establishmentIdOverride || establishment_id;
+    if (!appointmentId) {
+      throw new Error("Não é possível registrar financeiro sem o ID do agendamento.");
+    }
     
     // Função auxiliar para extrair números de qualquer campo
     const getNum = (val) => {
@@ -39,7 +58,8 @@ export const recordAppointmentTransaction = async (appointment, establishmentIdO
       return parseFloat(cleaned) || 0;
     };
 
-    const fallbackPrice = getNum(total_price || preco || totalPrice || 0);
+    const fallbackPrice = getNum(options.amount ?? total_price ?? preco ?? totalPrice ?? 0);
+    const paymentStatus = options.paymentStatus || 'paid';
     
     if (!finalEstablishmentId) {
       console.error("ERRO CRÍTICO: establishment_id não encontrado no agendamento nem no override.");
@@ -47,9 +67,13 @@ export const recordAppointmentTransaction = async (appointment, establishmentIdO
     }
 
     // Função auxiliar para salvar transação individual
-    const saveTransaction = async (data) => {
-      console.log("Salvando documento de transação no Firestore:", data);
-      return addDoc(collection(db, "transactions"), data);
+    const saveTransaction = async (data, serviceIndex) => {
+      const transactionId = appointmentTransactionId(appointmentId, serviceIndex);
+      const transactionRef = doc(db, "transactions", transactionId);
+      // O ID determinístico impede duplicidade sem precisar ler um documento
+      // ainda inexistente (leitura que o Firestore corretamente não autoriza).
+      await setDoc(transactionRef, data, { merge: true });
+      return { created: true, id: transactionId };
     };
 
     // Se for um combo com múltiplos serviços/profissionais
@@ -66,11 +90,6 @@ export const recordAppointmentTransaction = async (appointment, establishmentIdO
             if (profDoc.exists()) {
               commissionPercentage = getNum(profDoc.data().commission_percentage || 0);
             }
-          } else {
-            const estDoc = await getDoc(doc(db, "establishments", finalEstablishmentId));
-            if (estDoc.exists()) {
-              commissionPercentage = getNum(estDoc.data().settings?.owner_commission || 0);
-            }
           }
         } catch (err) {
           console.warn(`Erro ao buscar comissão para prof ${profId}, usando 0:`, err);
@@ -80,7 +99,7 @@ export const recordAppointmentTransaction = async (appointment, establishmentIdO
         const commissionValue = Number(((servicePrice * commissionPercentage) / 100).toFixed(2));
 
         return saveTransaction({
-          appointment_id: String(appointmentId || 'manual'),
+          appointment_id: String(appointmentId),
           establishment_id: String(finalEstablishmentId),
           user_id: String(user_id || 'guest'),
           user_nome: String(user_nome || 'Cliente não identificado'),
@@ -93,12 +112,16 @@ export const recordAppointmentTransaction = async (appointment, establishmentIdO
           commission_value: commissionValue,
           net_value: Number((servicePrice - commissionValue).toFixed(2)),
           status: 'pending',
+          commission_status: 'pending',
+          payment_status: paymentStatus,
           payment_method: paymentMethod, // Novo campo
+          completed_at: options.completedAt || Timestamp.now(),
           date: appointment.data_hora || Timestamp.now(),
           createdAt: Timestamp.now(),
           type: 'service',
-          index: index // Para distinguir serviços no mesmo agendamento
-        });
+          index: index, // Para distinguir serviços no mesmo agendamento
+          idempotency_key: appointmentTransactionId(appointmentId, index)
+        }, index);
       });
 
       await Promise.all(transactionPromises);
@@ -123,7 +146,7 @@ export const recordAppointmentTransaction = async (appointment, establishmentIdO
       const commissionValue = Number(((totalValue * commissionPercentage) / 100).toFixed(2));
 
       await saveTransaction({
-        appointment_id: String(appointmentId || 'manual'),
+        appointment_id: String(appointmentId),
         establishment_id: String(finalEstablishmentId),
         user_id: String(user_id || 'guest'),
         user_nome: String(user_nome || 'Cliente não identificado'),
@@ -136,11 +159,16 @@ export const recordAppointmentTransaction = async (appointment, establishmentIdO
         commission_value: commissionValue,
         net_value: Number((totalValue - commissionValue).toFixed(2)),
         status: 'pending',
+        commission_status: 'pending',
+        payment_status: paymentStatus,
         payment_method: paymentMethod, // Novo campo
+        completed_at: options.completedAt || Timestamp.now(),
         date: appointment.data_hora || Timestamp.now(),
         createdAt: Timestamp.now(),
-        type: 'service'
-      });
+        type: 'service',
+        index: 0,
+        idempotency_key: appointmentTransactionId(appointmentId, 0)
+      }, 0);
     }
 
     console.log("Todas as transações registradas com sucesso para o agendamento:", appointmentId);
@@ -154,9 +182,8 @@ export const recordAppointmentTransaction = async (appointment, establishmentIdO
 /**
  * Busca todas as transações de um estabelecimento em um período.
  */
-export const getTransactions = async (establishmentId, startDate, endDate) => {
+export const getTransactions = async (establishmentId, startDate, endDate, professionalId = null) => {
   try {
-    console.log("Buscando transações para:", establishmentId);
 
     // C6: Filtro de data DIRETO NA QUERY (não mais full-scan de todo o histórico).
     // Usa 'createdAt' que é o campo padrão de lançamento no financeiro.
@@ -164,6 +191,7 @@ export const getTransactions = async (establishmentId, startDate, endDate) => {
     let q = query(
       collection(db, "transactions"),
       where("establishment_id", "==", establishmentId),
+      ...(professionalId ? [where("professional_id", "==", professionalId)] : []),
       where("createdAt", ">=", Timestamp.fromDate(startDate)),
       where("createdAt", "<=", Timestamp.fromDate(endDate))
     );
@@ -181,7 +209,8 @@ export const getTransactions = async (establishmentId, startDate, endDate) => {
         );
         q = query(
           collection(db, "transactions"),
-          where("establishment_id", "==", establishmentId)
+          where("establishment_id", "==", establishmentId),
+          ...(professionalId ? [where("professional_id", "==", professionalId)] : [])
         );
         snapshot = await getDocs(q);
       } else {
@@ -189,7 +218,6 @@ export const getTransactions = async (establishmentId, startDate, endDate) => {
       }
     }
 
-    console.log(`Total de transações encontradas no banco para esta estética: ${snapshot.size}`);
     
     let transactions = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
 
@@ -197,7 +225,6 @@ export const getTransactions = async (establishmentId, startDate, endDate) => {
     const startMs = startDate.getTime();
     const endMs = endDate.getTime();
 
-    console.log(`Filtrando entre ${startDate.toLocaleString()} e ${endDate.toLocaleString()}`);
 
     const filtered = transactions.filter(t => {
       // Preferimos createdAt (data de lançamento no financeiro). Fallback para date.
@@ -217,7 +244,6 @@ export const getTransactions = async (establishmentId, startDate, endDate) => {
       return isMatch;
     });
 
-    console.log(`Transações após filtro de data: ${filtered.length}`);
 
     // 2. Ordenação manual em memória (mais recente primeiro)
     filtered.sort((a, b) => {
@@ -244,6 +270,7 @@ export const markCommissionAsPaid = async (transactionId) => {
     const ref = doc(db, "transactions", transactionId);
     await updateDoc(ref, { 
       status: 'paid',
+      commission_status: 'paid',
       paidAt: Timestamp.now()
     });
     return { success: true };

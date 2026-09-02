@@ -1,13 +1,13 @@
-import React, { useMemo, useRef, useState, useEffect } from 'react';
-import { addDays, subDays, differenceInCalendarDays, format, isSameDay, startOfWeek } from 'date-fns';
+import React, { useMemo, useRef, useState } from 'react';
+import { addDays, differenceInCalendarDays, format, isSameDay, startOfWeek } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
 import { Calendar, Clock, ChevronLeft, ChevronRight } from 'lucide-react';
 import UpcomingAppointmentCard from './UpcomingAppointmentCard';
 import AppointmentDetailsModal from './AppointmentDetailsModal';
-import { AnimatePresence, motion } from 'framer-motion';
+import { motion } from 'framer-motion';
 import { doc, updateDoc, getDoc, addDoc, collection, Timestamp } from 'firebase/firestore';
 import { db } from '../../../services/firebase';
-import { recordAppointmentTransaction } from '../../../services/financeService';
+import { finalizeAppointmentFinancially } from '../../../services/financeService';
 import { createClientNotification } from '../../../services/notificationService';
 
 import AppointmentCalendar from './AppointmentCalendar';
@@ -18,8 +18,6 @@ const NextAppointmentSection = ({ appointments, establishment, allProfessionals,
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [selectedDay, setSelectedDay] = useState(new Date());
   const [weekStart, setWeekStart] = useState(() => startOfWeek(new Date(), { weekStartsOn: 1 }));
-  const [weekAnimDir, setWeekAnimDir] = useState(0);
-  const [weekToast, setWeekToast] = useState('');
 
   const safeToDate = (dateObj) => {
     if (!dateObj) return null;
@@ -50,44 +48,31 @@ const NextAppointmentSection = ({ appointments, establishment, allProfessionals,
   const nextAppointment = upcomingAppointments[0];
   const otherUpcoming = upcomingAppointments.slice(1, 4); // Pega mais 3 próximos
 
-  const scrollRef = useRef(null);
-  const isChangingWeek = useRef(false);
+  const touchStartX = useRef(null);
 
   const weekDays = useMemo(() => {
-    // Carregamos 3 semanas: anterior, atual e próxima para permitir rolagem fluida
-    const prevWeek = subDays(weekStart, 7);
-    return Array.from({ length: 21 }, (_, idx) => addDays(prevWeek, idx));
-  }, [weekStart]);
-
-  // Centraliza na semana atual ao carregar ou mudar de semana
-  useEffect(() => {
-    if (scrollRef.current) {
-      const container = scrollRef.current;
-      const weekWidth = container.offsetWidth;
-      container.scrollTo({ left: weekWidth, behavior: 'instant' });
-      
-      // Aumentamos o delay para garantir que o scroll estabilize 
-      // e o usuário não pule várias semanas seguidas acidentalmente
-      const timer = setTimeout(() => {
-        isChangingWeek.current = false;
-      }, 500);
-      return () => clearTimeout(timer);
-    }
+    return Array.from({ length: 7 }, (_, idx) => addDays(weekStart, idx));
   }, [weekStart]);
 
   const goToWeek = (direction) => {
-    if (isChangingWeek.current) return;
-    isChangingWeek.current = true;
-
     const currentWeekStart = startOfWeek(selectedDay, { weekStartsOn: 1 });
     const weekdayIndex = Math.max(0, Math.min(6, differenceInCalendarDays(selectedDay, currentWeekStart)));
     const nextWeekStart = addDays(weekStart, direction * 7);
-    setWeekAnimDir(direction);
     setWeekStart(nextWeekStart);
     setSelectedDay(addDays(nextWeekStart, weekdayIndex));
-    setWeekToast(direction > 0 ? 'Próxima semana' : 'Semana anterior');
-    window.clearTimeout(goToWeek._t);
-    goToWeek._t = window.setTimeout(() => setWeekToast(''), 900);
+  };
+
+  const handleWeekTouchStart = (event) => {
+    touchStartX.current = event.changedTouches[0]?.clientX ?? null;
+  };
+
+  const handleWeekTouchEnd = (event) => {
+    if (touchStartX.current === null) return;
+    const endX = event.changedTouches[0]?.clientX;
+    const distance = typeof endX === 'number' ? endX - touchStartX.current : 0;
+    touchStartX.current = null;
+    if (Math.abs(distance) < 50) return;
+    goToWeek(distance < 0 ? 1 : -1);
   };
 
   const selectedDayAppointments = useMemo(() => {
@@ -154,22 +139,20 @@ const NextAppointmentSection = ({ appointments, establishment, allProfessionals,
     }
   };
 
-  const handleComplete = async (id) => {
+  const handleComplete = async (id, paymentMethod = 'pix', paymentStatus = 'paid') => {
     try {
       const ref = doc(db, "appointments", id);
       const appSnap = await getDoc(ref);
       const appData = appSnap.exists() ? { id: appSnap.id, ...appSnap.data() } : null;
 
-      if (!appData) return;
+      if (!appData) throw new Error('Agendamento não encontrado.');
 
-      await updateDoc(ref, { status: 'completed' });
-
-      // Registra no financeiro
-      try {
-        await recordAppointmentTransaction(appData, establishment?.id, 'pix'); // Default pix para conclusão rápida
-      } catch (financeError) {
-        console.error("Erro ao registrar financeiro via Dashboard:", financeError);
-      }
+      await finalizeAppointmentFinancially(
+        id,
+        establishment?.id,
+        paymentMethod,
+        paymentStatus
+      );
 
       // Notificação para o cliente
       if (appData?.user_id && appData.user_id !== 'manual') {
@@ -187,9 +170,11 @@ const NextAppointmentSection = ({ appointments, establishment, allProfessionals,
           console.error("Erro ao enviar notificação:", notifError);
         }
       }
+      return true;
     } catch (error) {
       console.error("Erro ao finalizar agendamento:", error);
-      alert("Erro ao finalizar agendamento.");
+      alert(`Não foi possível finalizar. O atendimento continua em aberto para proteger o financeiro.\n\nDetalhe: ${error?.code || 'erro'} — ${error?.message || 'falha desconhecida'}`);
+      return false;
     }
   };
 
@@ -252,78 +237,37 @@ const NextAppointmentSection = ({ appointments, establishment, allProfessionals,
               {format(weekDays[0], 'dd/MM', { locale: ptBR })} – {format(weekDays[6], 'dd/MM', { locale: ptBR })}
             </p>
           </div>
-          <div
-            className="px-4 py-4"
-          >
+          <div className="px-4 py-4">
             <div className="flex items-center justify-between px-1 pb-3">
               <div className="flex items-center gap-2">
                 <div className="h-2 w-10 rounded-full bg-pink-100 overflow-hidden relative">
-                  <motion.div 
-                    animate={{ x: [0, 16, 0] }}
-                    transition={{ repeat: Infinity, duration: 2, ease: "easeInOut" }}
-                    className="h-full w-4 rounded-full bg-pink-500" 
-                  />
+                  <motion.div animate={{ x: [0, 16, 0] }} transition={{ repeat: Infinity, duration: 2, ease: "easeInOut" }} className="h-full w-4 rounded-full bg-pink-500" />
                 </div>
                 <p className="text-[10px] font-black uppercase tracking-widest text-pink-500 animate-pulse">Arraste para trocar de semana</p>
               </div>
               <div className="flex items-center gap-1">
-                <button 
-                  onClick={() => goToWeek(-1)}
-                  className="p-1.5 hover:bg-pink-50 rounded-lg text-pink-400 transition-colors"
-                >
-                  <ChevronLeft size={16} />
-                </button>
-                <button 
-                  onClick={() => goToWeek(1)}
-                  className="p-1.5 hover:bg-pink-50 rounded-lg text-pink-400 transition-colors"
-                >
-                  <ChevronRight size={16} />
-                </button>
+                <button onClick={() => goToWeek(-1)} className="p-1.5 hover:bg-pink-50 rounded-lg text-pink-400 transition-colors"><ChevronLeft size={16} /></button>
+                <button onClick={() => goToWeek(1)} className="p-1.5 hover:bg-pink-50 rounded-lg text-pink-400 transition-colors"><ChevronRight size={16} /></button>
               </div>
             </div>
 
             <div className="relative">
-              <div 
-                ref={scrollRef}
-                className="flex overflow-x-auto snap-x snap-mandatory scrollbar-hide snap-always"
-                onScroll={(e) => {
-                  if (isChangingWeek.current) return;
-
-                  const container = e.currentTarget;
-                  const scrollLeft = container.scrollLeft;
-                  const width = container.offsetWidth;
-
-                  // Exigimos que o usuário role pelo menos 70% da semana para trocar
-                  // Isso evita que movimentos bruscos pulem várias semanas
-                  if (scrollLeft > width * 1.7) {
-                    goToWeek(1);
-                  }
-                  else if (scrollLeft < width * 0.3) {
-                    goToWeek(-1);
-                  }
-                }}
+              <div
+                className="flex touch-pan-y select-none"
+                onTouchStart={handleWeekTouchStart}
+                onTouchEnd={handleWeekTouchEnd}
               >
-                {weekDays.map((day, idx) => {
+                {weekDays.map((day) => {
                   const isToday = isSameDay(day, new Date());
                   const isSelected = isSameDay(day, selectedDay);
                   const dayLabels = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
                   const dayLabel = dayLabels[day.getDay()] || format(day, 'EEE', { locale: ptBR });
-                  
                   return (
-                    <div 
-                        key={day.toISOString()}
-                        className={`flex-shrink-0 w-[14.2857%] p-1 ${idx % 7 === 0 ? 'snap-start' : ''}`}
-                      >
+                    <div key={day.toISOString()} className="flex-shrink-0 w-[14.2857%] p-1">
                       <button
                         type="button"
                         onClick={() => setSelectedDay(day)}
-                        className={`w-full rounded-2xl border-2 py-3 text-center transition-all active:scale-[0.95] ${
-                          isSelected
-                            ? 'border-pink-600 bg-pink-50/30 shadow-sm'
-                            : isToday
-                              ? 'border-pink-200 bg-white'
-                              : 'border-gray-100 hover:border-pink-200 bg-white'
-                        }`}
+                        className={`w-full rounded-2xl border-2 py-3 text-center transition-all active:scale-[0.95] ${isSelected ? 'border-pink-600 bg-pink-50/30 shadow-sm' : isToday ? 'border-pink-200 bg-white' : 'border-gray-100 hover:border-pink-200 bg-white'}`}
                       >
                         <div className="flex flex-col items-center justify-center gap-1">
                           <p className={`text-[9px] font-black uppercase tracking-widest leading-none ${isSelected ? 'text-pink-600' : 'text-gray-400'}`}>{dayLabel}</p>
@@ -339,9 +283,7 @@ const NextAppointmentSection = ({ appointments, establishment, allProfessionals,
 
           <div className="px-6 pb-6">
             <div className="flex items-center justify-between">
-              <p className="text-[10px] font-black uppercase tracking-widest text-gray-400">
-                {format(selectedDay, "dd 'de' MMMM", { locale: ptBR })}
-              </p>
+              <p className="text-[10px] font-black uppercase tracking-widest text-gray-400">{format(selectedDay, "dd 'de' MMMM", { locale: ptBR })}</p>
               <p className="text-[10px] font-bold text-gray-400">{selectedDayAppointments.length} agendamentos</p>
             </div>
 

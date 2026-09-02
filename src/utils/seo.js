@@ -85,7 +85,13 @@ export function setPageSeo({
     const idx = cleanupFns.findIndex(x => x.token === token);
     if (idx > -1) {
       const { fns } = cleanupFns[idx];
-      fns.forEach(fn => { try { fn(); } catch (_) {} });
+      fns.forEach(fn => {
+        try {
+          fn();
+        } catch (_) {
+          // Uma limpeza que falha não deve impedir as demais.
+        }
+      });
       cleanupFns.splice(idx, 1);
     }
   };

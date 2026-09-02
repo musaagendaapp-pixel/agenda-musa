@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { format } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
@@ -15,10 +15,17 @@ import {
   Pencil,
   Trash2,
   ClipboardList,
-  Download
+  Download,
+  Upload,
+  Ban,
+  PauseCircle,
+  UserCheck
 } from 'lucide-react';
 import { anamnesisService } from '../../../../services/anamnesisService';
 import { exportCsv } from '../../../../utils/csv';
+import { prepareClientImport } from '../../../../utils/clientImport';
+import { db } from '../../../../services/firebase';
+import { collection, doc, Timestamp, writeBatch } from 'firebase/firestore';
 
 const safeToDate = val => {
   if (!val) return new Date();
@@ -41,6 +48,7 @@ const formatPhone = tel => {
 const ClientesSection = ({
   user,
   clientsList,
+  allClientsList = clientsList,
   searchTerm,
   setSearchTerm,
   setIsClientModalOpen,
@@ -63,11 +71,18 @@ const ClientesSection = ({
   allProfessionals,
   establishment,
   setDeleteConfirmModal,
-  anamnesisTemplates,
   setAnamnesisTemplates,
   setAnamnesisCustomerId,
   setIsSelectingTemplate,
+  clientRestrictions = {},
+  savingClientRestrictionId,
+  onClientRestriction,
+  showToast,
 }) => {
+  const [restrictionReason, setRestrictionReason] = useState('');
+  const [importPreview, setImportPreview] = useState(null);
+  const [importing, setImporting] = useState(false);
+  const importInputRef = useRef(null);
   if (user?.tipo === 'staff') {
     return (
       <div className="bg-white p-10 rounded-[2.5rem] border-2 border-dashed border-pink-100 flex flex-col items-center justify-center text-center animate-in fade-in duration-500">
@@ -93,7 +108,7 @@ const ClientesSection = ({
       'Total Gasto (R$)',
       'Status'
     ];
-    const rows = clientsList.map(c => {
+    const rows = allClientsList.map(c => {
       const cad = safeToDate(c.createdAt);
       const vis = safeToDate(c.lastVisit);
       const isInactive = !c.lastVisit || new Date() - new Date(c.lastVisit) > 60 * 24 * 3600 * 1000;
@@ -103,12 +118,52 @@ const ClientesSection = ({
         String(c.email || ''),
         c.createdAt ? format(cad, 'dd/MM/yyyy') : '',
         c.lastVisit ? format(vis, 'dd/MM/yyyy') : '',
-        String(c.total_appointments || c.appointments_count || 0),
-        String((c.total_spent || c.totalSpent || 0).toFixed(2)),
+        String(c.totalAppointments || c.total_appointments || c.appointments_count || 0),
+        String(Number(c.totalSpent || c.total_spent || 0).toFixed(2)),
         isInactive ? 'Inativa' : 'Ativa'
       ];
     });
     exportCsv(`clientes-${String(establishment?.slug || establishment?.id || 'estetica')}`, [headers, ...rows]);
+  };
+
+  const handleImportFile = async (event) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    try {
+      const preview = prepareClientImport(await file.text(), allClientsList);
+      setImportPreview({ ...preview, fileName: file.name });
+    } catch (error) {
+      showToast?.(error.message || 'Não foi possível ler a planilha.', 'error');
+    }
+  };
+
+  const confirmImport = async () => {
+    if (!establishment?.id || !importPreview?.clients?.length) return;
+    try {
+      setImporting(true);
+      const now = Timestamp.now();
+      for (let start = 0; start < importPreview.clients.length; start += 400) {
+        const batch = writeBatch(db);
+        importPreview.clients.slice(start, start + 400).forEach((client) => {
+          batch.set(doc(collection(db, 'manual_clients')), {
+            ...client,
+            establishment_id: establishment.id,
+            createdAt: now,
+            lastVisit: null,
+            importedAt: now,
+          });
+        });
+        await batch.commit();
+      }
+      showToast?.(`${importPreview.clients.length} clientes importados com sucesso!`);
+      setImportPreview(null);
+    } catch (error) {
+      console.error('Erro ao importar clientes:', error);
+      showToast?.('Não foi possível concluir a importação.', 'error');
+    } finally {
+      setImporting(false);
+    }
   };
 
   return (
@@ -137,6 +192,27 @@ const ClientesSection = ({
           </div>
 
           <button
+            onClick={() => importInputRef.current?.click()}
+            className="bg-white border-2 border-pink-100 text-pink-700 px-5 py-3 rounded-2xl font-black uppercase tracking-widest text-[10px] flex items-center justify-center gap-2 hover:bg-pink-50 transition-all active:scale-95 shadow-sm"
+          >
+            <Upload size={15} />
+            Importar clientes
+          </button>
+          <input ref={importInputRef} type="file" accept=".csv,text/csv" onChange={handleImportFile} className="hidden" />
+
+          <button
+            onClick={() => exportCsv('modelo-clientes-musa', [
+              ['Nome', 'Telefone', 'E-mail', 'Observações'],
+              ['Maria Silva', '(65) 99999-0000', 'maria@exemplo.com', 'Cliente preferencial'],
+            ])}
+            className="bg-white border-2 border-slate-100 text-slate-600 px-4 py-3 rounded-2xl font-black uppercase tracking-widest text-[10px] flex items-center justify-center gap-2 hover:bg-slate-50 transition-all active:scale-95 shadow-sm"
+            title="Baixar planilha modelo"
+          >
+            <Download size={15} />
+            Modelo
+          </button>
+
+          <button
             onClick={handleExportCsv}
             disabled={clientsList.length === 0}
             className="bg-white border-2 border-slate-100 text-slate-700 px-5 py-3 rounded-2xl font-black uppercase tracking-widest text-[10px] flex items-center justify-center gap-2 hover:bg-slate-50 hover:border-slate-200 transition-all active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed shadow-sm"
@@ -156,6 +232,29 @@ const ClientesSection = ({
         </div>
       </div>
 
+      <AnimatePresence>
+        {importPreview && (
+          <div className="fixed inset-0 z-[150] flex items-center justify-center p-4">
+            <motion.button type="button" aria-label="Fechar" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={() => !importing && setImportPreview(null)} className="absolute inset-0 bg-slate-950/60 backdrop-blur-sm" />
+            <motion.div initial={{ opacity: 0, scale: 0.95, y: 16 }} animate={{ opacity: 1, scale: 1, y: 0 }} exit={{ opacity: 0, scale: 0.95 }} className="relative w-full max-w-lg rounded-[2rem] bg-white p-6 shadow-2xl sm:p-8">
+              <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-pink-50 text-pink-600"><Upload size={22} /></div>
+              <h3 className="mt-4 text-2xl font-black text-slate-900">Conferir importação</h3>
+              <p className="mt-1 truncate text-sm font-medium text-slate-500">{importPreview.fileName}</p>
+              <div className="mt-6 grid grid-cols-3 gap-3 text-center">
+                <div className="rounded-2xl bg-emerald-50 p-4"><strong className="block text-2xl text-emerald-700">{importPreview.clients.length}</strong><span className="text-[10px] font-black uppercase text-emerald-600">Novos</span></div>
+                <div className="rounded-2xl bg-amber-50 p-4"><strong className="block text-2xl text-amber-700">{importPreview.duplicates}</strong><span className="text-[10px] font-black uppercase text-amber-600">Repetidos</span></div>
+                <div className="rounded-2xl bg-slate-100 p-4"><strong className="block text-2xl text-slate-700">{importPreview.invalid}</strong><span className="text-[10px] font-black uppercase text-slate-500">Inválidos</span></div>
+              </div>
+              <p className="mt-5 text-xs font-medium leading-relaxed text-slate-500">Os repetidos serão ignorados. A comparação considera telefone e e-mail, mesmo quando a formatação é diferente.</p>
+              <div className="mt-6 flex flex-col-reverse gap-3 sm:flex-row">
+                <button type="button" disabled={importing} onClick={() => setImportPreview(null)} className="flex-1 rounded-2xl border-2 border-slate-100 px-5 py-4 text-xs font-black uppercase text-slate-600">Cancelar</button>
+                <button type="button" disabled={importing || importPreview.clients.length === 0} onClick={confirmImport} className="flex-1 rounded-2xl bg-pink-600 px-5 py-4 text-xs font-black uppercase text-white disabled:opacity-50">{importing ? 'Importando...' : `Importar ${importPreview.clients.length}`}</button>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
       {clientsList.length === 0 ? (
         <div className="bg-white p-10 rounded-[2.5rem] border-2 border-dashed border-pink-100 flex flex-col items-center justify-center text-center">
           <div className="w-20 h-20 bg-pink-50 text-pink-200 rounded-full flex items-center justify-center mb-4">
@@ -171,6 +270,7 @@ const ClientesSection = ({
         <div className="space-y-3">
           {clientsList.slice(0, visibleClientsCount).map(client => {
             const isExpanded = expandedClientId === client.uid;
+            const restriction = client.real_uid ? clientRestrictions[client.real_uid] : null;
 
             const lastVisitDate = client.lastVisit;
             const isInactive =
@@ -257,6 +357,39 @@ const ClientesSection = ({
                       transition={{ duration: 0.3, ease: 'easeInOut' }}
                     >
                       <div className="px-6 pb-6 pt-2 border-t border-gray-50 space-y-6">
+                        <div className={`rounded-2xl border p-4 ${restriction ? 'border-amber-200 bg-amber-50/60' : 'border-slate-100 bg-slate-50/60'}`}>
+                          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                            <div>
+                              <p className="text-[10px] font-black uppercase tracking-widest text-slate-400">Acesso aos agendamentos</p>
+                              <p className={`mt-1 text-sm font-black ${restriction ? 'text-amber-800' : 'text-emerald-700'}`}>
+                                {!client.real_uid
+                                  ? 'Cliente sem conta online vinculada'
+                                  : restriction?.status === 'blocked'
+                                    ? 'Bloqueada permanentemente'
+                                    : restriction?.status === 'suspended'
+                                      ? `Suspensa${restriction.suspendedUntil ? ` até ${format(new Date(restriction.suspendedUntil), 'dd/MM/yyyy')}` : ''}`
+                                      : 'Ativa para novos agendamentos'}
+                              </p>
+                            </div>
+                            {restriction && client.real_uid && (
+                              <button onClick={() => onClientRestriction(client, 'activate', null, '')} disabled={savingClientRestrictionId === client.real_uid} className="inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-[10px] font-black uppercase tracking-widest text-white hover:bg-emerald-700 disabled:opacity-50">
+                                <UserCheck size={15} /> Reativar
+                              </button>
+                            )}
+                          </div>
+
+                          {client.real_uid && !restriction && (
+                            <div className="mt-4 space-y-3">
+                              <input value={restrictionReason} onChange={(event) => setRestrictionReason(event.target.value)} placeholder="Motivo interno (opcional)" maxLength={500} className="w-full rounded-xl border border-slate-200 bg-white px-4 py-3 text-xs font-bold text-slate-700 outline-none focus:border-amber-300" />
+                              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                                <button onClick={() => onClientRestriction(client, 'suspend', 7, restrictionReason)} disabled={savingClientRestrictionId === client.real_uid} className="inline-flex items-center justify-center gap-2 rounded-xl bg-amber-100 px-3 py-3 text-[10px] font-black uppercase tracking-widest text-amber-800 hover:bg-amber-200 disabled:opacity-50"><PauseCircle size={15} /> 7 dias</button>
+                                <button onClick={() => onClientRestriction(client, 'suspend', 30, restrictionReason)} disabled={savingClientRestrictionId === client.real_uid} className="inline-flex items-center justify-center gap-2 rounded-xl bg-orange-100 px-3 py-3 text-[10px] font-black uppercase tracking-widest text-orange-800 hover:bg-orange-200 disabled:opacity-50"><PauseCircle size={15} /> 30 dias</button>
+                                <button onClick={() => onClientRestriction(client, 'block', null, restrictionReason)} disabled={savingClientRestrictionId === client.real_uid} className="inline-flex items-center justify-center gap-2 rounded-xl bg-rose-100 px-3 py-3 text-[10px] font-black uppercase tracking-widest text-rose-700 hover:bg-rose-200 disabled:opacity-50"><Ban size={15} /> Bloquear</button>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+
                         <div className="grid grid-cols-3 gap-2">
                           <div className="bg-gray-50 p-3 rounded-2xl border border-gray-100 flex flex-col items-center justify-center text-center">
                             <Calendar size={14} className="text-gray-400 mb-1" />

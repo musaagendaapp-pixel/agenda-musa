@@ -1,6 +1,13 @@
 import { Navigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 
+export const isRoleAllowed = (allowedRoles = [], userType = '') => {
+  if (allowedRoles.length === 0 || allowedRoles.includes('any')) return true;
+  return allowedRoles.includes(userType);
+};
+
+export const isKnownRole = (userType = '') => ['admin', 'staff', 'cliente', 'client'].includes(userType);
+
 /**
  * ========================
  *  PROTECTED ROUTE WRAPPER
@@ -25,7 +32,7 @@ export default function ProtectedRoute({
   unauthenticatedTo = '/login',
   unauthorizedTo = null,
 }) {
-  const { user, loading } = useAuth();
+  const { user, loading, logout } = useAuth();
   const location = useLocation();
 
   // Enquanto auth está carregando, mostra loading para evitar Flash of Unauthorized Content.
@@ -50,9 +57,28 @@ export default function ProtectedRoute({
     );
   }
 
+  if (!isKnownRole(user.tipo)) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-rose-50 px-4">
+        <div className="w-full max-w-md rounded-3xl bg-white p-8 text-center shadow-xl ring-1 ring-rose-100">
+          <h1 className="text-xl font-black text-slate-900">Perfil sem permissão definida</h1>
+          <p className="mt-3 text-sm leading-relaxed text-slate-600">
+            Sua conta está autenticada, mas o tipo de acesso não foi configurado corretamente.
+          </p>
+          <button
+            type="button"
+            onClick={logout}
+            className="mt-6 rounded-2xl bg-pink-600 px-5 py-3 text-xs font-black uppercase tracking-widest text-white hover:bg-pink-700"
+          >
+            Sair e entrar novamente
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   // 2. ROLE `any` ou lista VAZIA → qualquer usuário autenticado passa
-  const anyRole = allowedRoles.length === 0 || allowedRoles.includes('any');
-  const roleMatch = anyRole || allowedRoles.some((r) => r === user.tipo);
+  const roleMatch = isRoleAllowed(allowedRoles, user.tipo);
 
   if (roleMatch) {
     return children;

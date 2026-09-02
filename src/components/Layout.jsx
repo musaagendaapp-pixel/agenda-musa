@@ -1,15 +1,16 @@
 import { useEffect, useState } from 'react';
 import { useAuth } from '../contexts/AuthContext';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { ArrowLeftRight, LogOut, User, Calendar, Home, Phone, MessageCircleMore, Bell, X } from 'lucide-react';
+import { ArrowLeftRight, LogOut, User, Calendar, Home, Phone, Bell, X } from 'lucide-react';
 import { maskPhone, validatePhone } from '../utils/formatters';
 import InstallPWA from './InstallPWA';
 import { doc, collection, query, where, onSnapshot, updateDoc, writeBatch, getDocs } from 'firebase/firestore';
-import { db, updateUserDoc, upsertUserDoc } from '../services/firebase';
-import { getEstablishmentBySlug, getWhatsAppUrl } from '../services/establishmentService';
+import { db, upsertUserDoc } from '../services/firebase';
+import { getEstablishmentBySlug } from '../services/establishmentService';
 import { getMyAppointments } from '../services/appointmentService';
 import { format } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
+import { debugConsole as console } from '../utils/debugConsole';
 
 const createPseudoTimestamp = (ms) => ({
   toMillis: () => ms,
@@ -17,7 +18,7 @@ const createPseudoTimestamp = (ms) => ({
 });
 
 export default function Layout({ children }) {
-  const { user, setUser, establishment, logout } = useAuth();
+  const { user, setUser, logout } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
   const [clientSetupOpen, setClientSetupOpen] = useState(false);
@@ -107,7 +108,9 @@ export default function Layout({ children }) {
       console.log('[regra 5] hasRateLimit() → **causa mais provável!** Verifica se users/{uid} DOC EXISTE antes do write. SE cliente foi criado só por Auth (Google/email sem doc users no firestore) → hasRateLimit() retorna FALSE e BLOQUEIA.');
       console.log('   → 💡 DICA: abra a collection /users no Firestore Console. Existe doc com id=', user.uid, '? Se NÃO existir, ESSA É A CAUSA!');
       console.groupEnd();
-    } catch (eDiag) {}
+    } catch (eDiag) {
+      // Diagnóstico opcional: não impede a atualização do perfil.
+    }
 
     try {
       // ✅ Usa UPSERT (setDoc + merge) em vez de updateDoc!
@@ -361,7 +364,9 @@ export default function Layout({ children }) {
         if (user?.uid && cleanSlug) {
           try {
             localStorage.setItem(`seen_client_reminders_${user.uid}_${cleanSlug}`, JSON.stringify(next));
-          } catch (e) {}
+          } catch (e) {
+            // O lembrete continua visível mesmo se o navegador bloquear o cache local.
+          }
         }
         return next;
       });
@@ -565,28 +570,13 @@ export default function Layout({ children }) {
         </div>
       )}
 
-      <main className="flex-1 max-w-4xl mx-auto w-full p-4 pb-28 md:pb-10">
+      <main className={`mx-auto w-full flex-1 px-3 pt-3 sm:px-4 sm:pt-4 ${
+        isHomeRoute ? 'max-w-6xl pb-36 md:pb-12' : 'max-w-4xl pb-36 md:pb-10'
+      }`}>
         {children}
       </main>
 
       <InstallPWA />
-
-      {/* Botão WhatsApp Flutuante */}
-      {isClientView && establishment?.telefone && (
-        <a
-          href={getWhatsAppUrl(establishment.telefone)}
-          target="_blank"
-          rel="noopener noreferrer"
-          className={`fixed right-6 z-40 flex h-14 w-14 items-center justify-center rounded-full bg-emerald-500 text-white shadow-2xl transition-all hover:scale-110 active:scale-95 ${
-            isBookingRoute ? 'bottom-24' : 'bottom-28 sm:bottom-10'
-          }`}
-          title="Conversar no WhatsApp"
-        >
-          <MessageCircleMore size={28} />
-          <span className="absolute -right-1 -top-1 flex h-4 w-4 animate-ping rounded-full bg-emerald-400" />
-          <span className="absolute -right-1 -top-1 h-4 w-4 rounded-full bg-emerald-500 border-2 border-white" />
-        </a>
-      )}
 
       {/* Navegação Mobile - Visível apenas para Logados */}
       {isClientView && !isBookingRoute && user && (

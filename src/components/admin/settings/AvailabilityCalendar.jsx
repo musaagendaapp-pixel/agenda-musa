@@ -11,21 +11,18 @@ import {
   isSameDay, 
   addDays, 
   addMinutes,
-  eachDayOfInterval,
-  isToday,
-  parseISO
+  isToday
 } from 'date-fns';
 import { ptBR, enUS } from 'date-fns/locale';
-import { ChevronLeft, ChevronRight, Calendar as CalendarIcon, Clock, Plus, Trash2, AlertCircle, Sparkles, X, Check } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Calendar as CalendarIcon, Clock, Plus, Trash2, AlertCircle, X } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { db } from '../../../services/firebase';
-import { doc, updateDoc, arrayUnion, arrayRemove } from 'firebase/firestore';
+import { doc, updateDoc, arrayRemove } from 'firebase/firestore';
 
 export default function AvailabilityCalendar({ establishment, appointments }) {
   const [currentMonth, setCurrentMonth] = useState(new Date());
   const [selectedDate, setSelectedDate] = useState(new Date());
   const [showBlockModal, setShowBlockModal] = useState(false);
-  const [loading, setLoading] = useState(false);
 
   const blockedSlots = establishment?.blocked_slots || [];
   const availabilityRules = establishment?.availability_rules || {};
@@ -178,7 +175,6 @@ export default function AvailabilityCalendar({ establishment, appointments }) {
           <DayScheduleView 
             date={selectedDate} 
             establishment={establishment} 
-            appointments={dailyAppointments}
             onAddBlock={() => setShowBlockModal(true)}
           />
         </div>
@@ -198,12 +194,12 @@ export default function AvailabilityCalendar({ establishment, appointments }) {
   );
 }
 
-function DayScheduleView({ date, establishment, appointments, onAddBlock }) {
+function DayScheduleView({ date, establishment, onAddBlock }) {
   const dateStr = format(date, 'yyyy-MM-dd');
   const dayName = format(date, 'eeee', { locale: enUS }).toLowerCase();
   const rule = establishment?.availability_rules?.[dayName] || { enabled: false };
   const blocks = (establishment?.blocked_slots || []).filter(b => b.date === dateStr);
-  const [loading, setLoading] = useState(false);
+  const [, setLoading] = useState(false);
 
   const handleRemoveBlock = async (block) => {
     if (!confirm("Remover este bloqueio?")) return;

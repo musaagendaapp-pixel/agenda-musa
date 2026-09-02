@@ -1,7 +1,56 @@
 import { auth, db, updateUserDocRef, getMessagingSafe, hasVapidKey } from './firebase';
-import { collection, addDoc, Timestamp, doc, getDoc, setDoc } from 'firebase/firestore';
+import { Timestamp, doc, getDoc, setDoc } from 'firebase/firestore';
 import { getToken, onMessage } from 'firebase/messaging';
 import { format } from 'date-fns';
+import { debugConsole as console } from '../utils/debugConsole';
+
+let notificationAudioContext = null;
+
+const getNotificationAudioContext = () => {
+  if (typeof window === 'undefined') return null;
+  const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+  if (!AudioContextClass) return null;
+  if (!notificationAudioContext) notificationAudioContext = new AudioContextClass();
+  return notificationAudioContext;
+};
+
+/**
+ * Libera o áudio após uma ação da pessoa usuária. Navegadores não permitem
+ * iniciar sons antes de um clique/toque.
+ */
+export const prepareNotificationSound = async () => {
+  try {
+    const context = getNotificationAudioContext();
+    if (context?.state === 'suspended') await context.resume();
+  } catch (_e) { /* o push continua funcionando mesmo sem áudio */ }
+};
+
+/** Toca um aviso curto e discreto quando o Musa está em primeiro plano. */
+export const playNotificationSound = async () => {
+  try {
+    const context = getNotificationAudioContext();
+    if (!context) return false;
+    if (context.state === 'suspended') await context.resume();
+
+    const now = context.currentTime;
+    [0, 0.18].forEach((offset, index) => {
+      const oscillator = context.createOscillator();
+      const gain = context.createGain();
+      oscillator.type = 'sine';
+      oscillator.frequency.setValueAtTime(index === 0 ? 740 : 880, now + offset);
+      gain.gain.setValueAtTime(0.0001, now + offset);
+      gain.gain.exponentialRampToValueAtTime(0.14, now + offset + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + offset + 0.16);
+      oscillator.connect(gain);
+      gain.connect(context.destination);
+      oscillator.start(now + offset);
+      oscillator.stop(now + offset + 0.17);
+    });
+    return true;
+  } catch (_e) {
+    return false;
+  }
+};
 
 /**
  * Hash FNV-1a 32-bit determinístico (síncrono, zero dependências browser).
@@ -54,6 +103,7 @@ export const requestNotificationPermission = async (userId) => {
     const permission = await Notification.requestPermission();
     
     if (permission === 'granted') {
+      await prepareNotificationSound();
       const messagingInstance = await getMessagingSafe();
       if (!messagingInstance) {
         console.warn("[FCM] messaging não está disponível neste ambiente (ex: SSR, SW indisponível).");
@@ -66,10 +116,19 @@ export const requestNotificationPermission = async (userId) => {
         return null;
       }
 
-      const token = await getToken(messagingInstance, { vapidKey });
+      const serviceWorkerRegistration = await navigator.serviceWorker.register(
+        '/firebase-messaging-sw.js',
+        { scope: '/firebase-cloud-messaging-push-scope' }
+      );
+      await serviceWorkerRegistration.update();
+
+      const token = await getToken(messagingInstance, {
+        vapidKey,
+        serviceWorkerRegistration,
+      });
 
       if (token && userId) {
-        console.log("Token FCM gerado:", token);
+        console.log("Token FCM gerado com sucesso.");
         const userRef = doc(db, "users", userId);
         const userSnap = await getDoc(userRef);
 
@@ -77,6 +136,7 @@ export const requestNotificationPermission = async (userId) => {
           const existingTokens = Array.isArray(userSnap.data().fcmTokens) ? userSnap.data().fcmTokens : [];
 
           if (existingTokens.includes(token)) {
+            await updateUserDocRef(userRef, { pushEnabled: true });
             console.log("Token FCM já cadastrado previamente. Nenhuma alteração feita.");
           } else {
             const pruned = existingTokens.slice(-9);
@@ -88,6 +148,7 @@ export const requestNotificationPermission = async (userId) => {
           }
         } else {
           console.warn("Documento do usuário não encontrado na coleção 'users'. Verifique a estrutura do banco.");
+          return null;
         }
         return token;
       }
@@ -192,7 +253,9 @@ export const createInternalNotification = async (establishmentId, appointmentDat
       console.log('[regra 4] message é string?', typeof notificationData.message === 'string', ' | length:', notificationData.message.length, ' (precisa ser 1-2000)');
       console.log('[regra 5] hasRateLimit() → depende de users/{auth.uid} doc existir (cliente pode NÃO ter doc user criado ainda!)');
       console.groupEnd();
-    } catch (e) {}
+    } catch (e) {
+      // Diagnóstico opcional: não bloqueia a criação da notificação.
+    }
 
     await setDoc(doc(db, "notifications", id), notificationData, { merge: true });
     console.log("[NotificationService] Notificação real criada para o UID:", targetProfessionalId, "(idempotente:", id, ")");
@@ -239,7 +302,9 @@ export const createClientNotification = async (establishmentId, userId, type, ti
       console.log('title len:', title.length, ' (precisa 2-200)', (title.length >= 2 && title.length <= 200) ? '✅' : '❌');
       console.log('message é string?', typeof message === 'string', '| len:', message.length, (message.length >= 1 && message.length <= 2000) ? '✅' : '❌');
       console.groupEnd();
-    } catch (e) {}
+    } catch (e) {
+      // Diagnóstico opcional: não bloqueia a criação da notificação.
+    }
 
     await setDoc(doc(db, "notifications", id), payload, { mergeFields: ['read'] }); // Não sobrescreve se já foi lido
     console.log(`✅ [createClientNotification] Criada com sucesso para userId=${userId} appointmentId=${appointmentId} type=${type}`);

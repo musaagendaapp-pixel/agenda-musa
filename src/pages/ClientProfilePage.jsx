@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
+import { useParams } from 'react-router-dom';
 import { 
   User,
   Phone,
@@ -9,12 +9,12 @@ import {
   CheckCircle2,
   Info,
   Sparkles,
-  ShieldCheck,
-  Camera
+  ShieldCheck
 } from 'lucide-react';
-import { db, updateUserDoc } from '../services/firebase';
-import { doc } from 'firebase/firestore';
+import { updateUserDoc } from '../services/firebase';
 import { maskPhone, validatePhone } from '../utils/formatters';
+import { getEstablishmentBySlug } from '../services/establishmentService';
+import NotificationPreferences from '../components/NotificationPreferences';
 
 const AVATARS = [
   { id: 'avatar_01', url: 'https://api.dicebear.com/9.x/lorelei/svg?seed=Eden&backgroundColor=ffdfbf', label: 'Elegante', bgColor: 'bg-orange-50' },
@@ -29,7 +29,7 @@ const AVATARS = [
 export default function ClientProfilePage() {
   const { user, setUser } = useAuth();
   const { slug } = useParams();
-  const navigate = useNavigate();
+  const [establishmentName, setEstablishmentName] = useState('esta estética');
 
   const [formData, setFormData] = useState({
     nome: '',
@@ -55,6 +55,23 @@ export default function ClientProfilePage() {
       });
     }
   }, [user]);
+
+  useEffect(() => {
+    let active = true;
+    if (!slug) return undefined;
+
+    getEstablishmentBySlug(slug)
+      .then((data) => {
+        if (active && data?.nome) setEstablishmentName(data.nome);
+      })
+      .catch(() => {
+        if (active) setEstablishmentName('esta estética');
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [slug]);
 
   const handleAvatarSelect = async (avatar) => {
     setFormData(prev => ({ 
@@ -139,7 +156,7 @@ export default function ClientProfilePage() {
               {formData.nome || 'Sua Identidade'}
             </h1>
             <p className="text-sm font-bold leading-relaxed text-slate-500 max-w-sm">
-              Sua conta na estetica Patrícia. Personalize seu perfil com avatares exclusivos.
+              Sua conta na estética {establishmentName}. Personalize seu perfil com avatares exclusivos.
             </p>
           </div>
         </div>
@@ -298,6 +315,8 @@ export default function ClientProfilePage() {
           </div>
         </div>
       </form>
+
+      <NotificationPreferences user={user} variant="client" />
 
       {/* Footer Info */}
       <div className="flex flex-col items-center gap-4 px-6 text-center">

@@ -1,4 +1,5 @@
 import { createClient } from '@supabase/supabase-js';
+import { callFunction } from './firebase';
 
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
 const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
@@ -20,35 +21,40 @@ export const supabase = getSupabase();
 /**
  * Faz upload de um arquivo para o Supabase Storage
  * @param {File} file O arquivo a ser enviado
- * @param {string} bucket O nome do bucket (ex: 'bellizyuplo')
- * @param {string} path O caminho dentro do bucket
+ * @param {{ purpose: string, professionalId?: string }} target Destino autorizado no servidor
  * @returns {Promise<string>} A URL pública do arquivo
  */
-export const uploadToSupabase = async (file, bucket, path) => {
+export const uploadToSupabase = async (file, target) => {
   try {
     const client = getSupabase();
     if (!client) {
       throw new Error('Supabase não configurado. Defina VITE_SUPABASE_URL e VITE_SUPABASE_ANON_KEY no arquivo .env.');
     }
-    const targetBucket = bucket.trim();
+    if (!file || !['image/jpeg', 'image/png', 'image/webp'].includes(file.type) || file.size <= 0 || file.size > 5 * 1024 * 1024) {
+      throw new Error('Envie uma imagem JPG, PNG ou WebP de até 5 MB.');
+    }
 
-    const { data, error } = await client.storage
-      .from(targetBucket)
-      .upload(path, file, {
+    const authorization = await callFunction('authorizeSupabaseUpload', {
+      purpose: target?.purpose,
+      professionalId: target?.professionalId,
+      contentType: file.type,
+      fileSize: file.size,
+    });
+    const { bucket, path, token, publicUrl } = authorization.data || {};
+    if (!bucket || !path || !token || !publicUrl) {
+      throw new Error('Não foi possível autorizar o envio desta imagem.');
+    }
+
+    const { error } = await client.storage
+      .from(bucket)
+      .uploadToSignedUrl(path, token, file, {
         cacheControl: '3600',
-        upsert: true,
         contentType: file.type
       });
 
     if (error) {
-      const { data: buckets } = await client.storage.listBuckets();
-      console.error('Buckets encontrados no seu projeto:', buckets?.map(b => b.name));
       throw error;
     }
-
-    const { data: { publicUrl } } = client.storage
-      .from(bucket)
-      .getPublicUrl(data.path);
 
     return publicUrl;
   } catch (error) {

@@ -41,7 +41,9 @@ export const reminderService = {
         console.log('[regra 3] message length:', String(reminderData.message || '').length, ` <= ${WHITELIST_MSG_MAX}?`, String(reminderData.message || '').length <= WHITELIST_MSG_MAX);
         console.log('[regra 4] hasRateLimit() → depende de users/{auth.uid} doc existir (o ADM deve ter!)');
         console.groupEnd();
-      } catch (e) {}
+      } catch (e) {
+        // Diagnóstico opcional: não bloqueia a gravação do lembrete.
+      }
 
       if (reminderData.id) {
         const ref = doc(db, 'reminders', reminderData.id);

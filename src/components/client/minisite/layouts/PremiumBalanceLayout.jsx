@@ -1,5 +1,5 @@
 import React from 'react';
-import { MapPin, Clock3, Instagram, Phone, Sparkles, ChevronRight, User, Star, ShieldCheck, MessageCircle, TrendingUp } from 'lucide-react';
+import { MapPin, Clock3, Instagram, Phone, Sparkles, ChevronRight, User } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { getWhatsAppUrl, getInstagramUrl } from '../../../../services/establishmentService';
 
@@ -57,7 +57,7 @@ export default function PremiumBalanceLayout({
         {settings?.showDescription !== false && (
           <div className="bg-white rounded-3xl p-6 shadow-sm border border-slate-100 mb-8 text-center">
             <p className="text-sm font-medium text-slate-600 leading-relaxed italic">
-              "{description}"
+                &quot;{description}&quot;
             </p>
           </div>
         )}

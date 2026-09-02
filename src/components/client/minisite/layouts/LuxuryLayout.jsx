@@ -1,5 +1,5 @@
 import React from 'react';
-import { MapPin, Clock3, Instagram, Phone, Sparkles, ChevronRight, Share2 } from 'lucide-react';
+import { MapPin, Clock3, Instagram, Phone, Sparkles, ChevronRight } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { getWhatsAppUrl, getInstagramUrl } from '../../../../services/establishmentService';
 
@@ -112,7 +112,7 @@ export default function LuxuryLayout({
         {settings?.showDescription !== false && (
           <motion.div variants={itemVariants} className="mb-12 text-center">
             <p className="text-sm font-light text-slate-300 italic leading-relaxed max-w-[280px] mx-auto opacity-80">
-              "{description}"
+                &quot;{description}&quot;
             </p>
           </motion.div>
         )}

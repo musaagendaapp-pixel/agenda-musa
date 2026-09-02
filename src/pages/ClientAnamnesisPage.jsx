@@ -58,8 +58,17 @@ export default function ClientAnamnesisPage() {
         }
         setTemplate(selectedTemplate);
 
-        // 4. Verifica se este modelo específico já foi preenchido para este agendamento
-        const existingResponse = await anamnesisService.getResponseByAppointment(appointmentId, selectedTemplate.id);
+        // 4. Cliente só consulta a própria ficha deste agendamento. Além de
+        // preservar a LGPD, os filtros permitem que o Firestore autorize a leitura.
+        const appointmentCustomerId = appData.user_id || (
+          appData.user_telefone ? appData.user_telefone.replace(/\D/g, '') : null
+        );
+        const existingResponse = await anamnesisService.getResponseByAppointment(
+          est.id,
+          appointmentId,
+          appointmentCustomerId,
+          selectedTemplate.id
+        );
         if (existingResponse) {
           setAlreadyFilled(true);
           setLoading(false);

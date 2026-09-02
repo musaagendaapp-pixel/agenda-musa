@@ -1,12 +1,10 @@
 import React from 'react';
 import {
   Heart, 
-  Star, 
   MessageCircle, 
   Instagram, 
   MapPin, 
   Clock3, 
-  ChevronRight,
   Sparkles,
   Flower2,
   Share2
@@ -18,7 +16,6 @@ export default function SilkRoseLayout({
   establishment,
   onBookClick,
   settings,
-  palette,
   services: realServices
 }) {
   const bannerUrl = settings?.bannerUrl || establishment.banner_url;

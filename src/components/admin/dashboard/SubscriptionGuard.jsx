@@ -1,14 +1,36 @@
 import React from 'react';
 import { motion } from 'framer-motion';
-import { Lock, Crown, Zap, Sparkles, Check, ArrowRight, CreditCard, AlertCircle, Gift, Clock } from 'lucide-react';
+import { Crown, Zap, Sparkles, Check, ArrowRight, CreditCard, AlertCircle, Gift, Clock } from 'lucide-react';
 import { subscriptionService } from '../../../services/subscriptionService';
 
-const SubscriptionGuard = ({ establishment, setView, children }) => {
+const SubscriptionGuard = ({ establishment, setView, user, children }) => {
+  // A assinatura pertence ao negócio. Membros da equipe herdam o acesso da
+  // proprietária, mas não devem ver cobrança nem poder alterar o plano.
+  if (user?.tipo !== 'admin') return children;
+
   const status = subscriptionService.checkSubscriptionStatus(establishment);
 
   if (status.active) {
-    // Quando Trial estiver ATIVO, mostramos um pill fixo (sticky) com contagem regressiva em
-    // QUALQUER tela do dashboard, não dependendo da view que o usuário está.
+    if (status.status === 'grace') {
+      return (
+        <>
+          <div className="relative z-10 mx-3 mt-3 mb-2 flex items-center justify-center gap-3 rounded-2xl border border-amber-200 bg-amber-50/95 px-4 py-3 text-amber-800 shadow-sm sm:ml-auto sm:mr-4 sm:w-fit sm:justify-start sm:rounded-full">
+            <AlertCircle size={18} className="shrink-0" />
+            <div className="leading-tight">
+              <p className="text-[10px] font-black uppercase tracking-widest">Pagamento pendente</p>
+              <p className="text-sm font-bold">Regularize em até {status.graceDaysRemaining} dia{status.graceDaysRemaining === 1 ? '' : 's'} para manter os agendamentos online.</p>
+            </div>
+            {setView && (
+              <button onClick={() => setView('planos_assinatura')} className="rounded-full bg-amber-600 px-3 py-1.5 text-[10px] font-black uppercase tracking-widest text-white hover:bg-amber-700">
+                Regularizar
+              </button>
+            )}
+          </div>
+          {children}
+        </>
+      );
+    }
+    // Mantém o status do teste visível sem cobrir menus ou conteúdo do dashboard.
     if (status.status === 'trial' && status.daysRemaining != null) {
       const isUrgent = status.daysRemaining <= 3;
       return (
@@ -17,10 +39,10 @@ const SubscriptionGuard = ({ establishment, setView, children }) => {
             initial={{ y: -20, opacity: 0 }}
             animate={{ y: 0, opacity: 1 }}
             transition={{ delay: 0.3 }}
-            className={`fixed z-[90] top-3 right-3 sm:top-4 sm:right-4 flex items-center gap-2.5 px-4 py-2.5 rounded-full shadow-lg border-2 backdrop-blur-md ${
+            className={`relative z-10 mx-3 mt-3 mb-2 sm:ml-auto sm:mr-4 sm:w-fit flex items-center justify-center sm:justify-start gap-2.5 px-4 py-2.5 rounded-2xl sm:rounded-full shadow-sm border backdrop-blur-md ${
               isUrgent
-                ? 'bg-red-50/95 border-red-200 text-red-700 shadow-red-200/50 animate-pulse'
-                : 'bg-white/95 border-pink-100 text-pink-700 shadow-pink-100/50'
+                ? 'bg-red-50/95 border-red-200 text-red-700'
+                : 'bg-white/95 border-pink-100 text-pink-700'
             }`}
           >
             <div className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 ${isUrgent ? 'bg-red-100' : 'bg-pink-100'}`}>

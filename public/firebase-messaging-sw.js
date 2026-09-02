@@ -30,6 +30,7 @@ messaging.onBackgroundMessage((payload) => {
     badge: '/icon.svg',
     tag: payload.data?.appointmentId || 'general-notification',
     renotify: true,
+    silent: false,
     vibrate: [200, 100, 200],
     data: {
       url: payload.data?.click_action || '/'

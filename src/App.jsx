@@ -1,5 +1,5 @@
 import { Suspense, lazy, useEffect, useState } from 'react';
-import { BrowserRouter as Router, Routes, Route, Navigate, useNavigate, useLocation } from 'react-router-dom';
+import { BrowserRouter as Router, Routes, Route, Navigate, useNavigate } from 'react-router-dom';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { Sparkles, ArrowRight, Store, Star, Trash2, Bell } from 'lucide-react';
 import Login from './pages/Login';
@@ -19,12 +19,15 @@ const ClientAnamnesisPage = lazy(() => import('./pages/ClientAnamnesisPage'));
 const AdminDashboard = lazy(() => import('./pages/AdminDashboard'));
 
 import Layout from './components/Layout';
+import AppErrorBoundary from './components/AppErrorBoundary';
 import ProtectedRoute from './components/ProtectedRoute';
 import LgpdConsent from './components/LgpdConsent';
 import { db, updateUserDoc } from './services/firebase';
 import { deleteField, doc, onSnapshot } from 'firebase/firestore';
 import { getEstablishmentBySlug, sanitizeSlug } from './services/establishmentService';
-import { requestNotificationPermission, onMessageListener } from './services/notificationService';
+import { requestNotificationPermission, onMessageListener, playNotificationSound } from './services/notificationService';
+import { publicAppHost } from './utils/appUrl';
+import { debugConsole as console } from './utils/debugConsole';
 
 /**
  * Fallback visual padrão usado pelo <Suspense> enquanto baixa o chunk da rota.
@@ -68,6 +71,13 @@ function NotificationHandler() {
   const { user } = useAuth();
   const [showBanner, setShowBanner] = useState(false);
 
+  const getDismissKey = (uid) => `musa.notificationPromptDismissedAt.${uid}`;
+  const rememberDismissal = (uid) => {
+    try {
+      window.localStorage.setItem(getDismissKey(uid), String(Date.now()));
+    } catch (_e) { /* armazenamento indisponível */ }
+  };
+
   useEffect(() => {
     if (!user?.uid) return;
 
@@ -78,6 +88,14 @@ function NotificationHandler() {
     try { permissionStatus = Notification.permission; } catch (_e) { permissionStatus = 'denied'; }
 
     if (permissionStatus === 'default') {
+      let dismissedRecently = false;
+      try {
+        const dismissedAt = Number(window.localStorage.getItem(getDismissKey(user.uid)) || 0);
+        dismissedRecently = dismissedAt > 0 && Date.now() - dismissedAt < 7 * 24 * 60 * 60 * 1000;
+      } catch (_e) { /* armazenamento indisponível */ }
+
+      if (dismissedRecently) return;
+
       const timer = setTimeout(() => setShowBanner(true), 3000);
       return () => clearTimeout(timer);
     }
@@ -88,6 +106,7 @@ function NotificationHandler() {
 
     const unsubscribe = onMessageListener(payload => {
       console.log("Notificação recebida em primeiro plano:", payload);
+      playNotificationSound();
     });
 
     return () => {
@@ -97,10 +116,14 @@ function NotificationHandler() {
   }, [user?.uid]);
 
   const handleEnable = async () => {
-    const token = await requestNotificationPermission(user.uid);
-    if (token) {
-      setShowBanner(false);
-    }
+    await requestNotificationPermission(user.uid);
+    rememberDismissal(user.uid);
+    setShowBanner(false);
+  };
+
+  const handleDismiss = () => {
+    rememberDismissal(user.uid);
+    setShowBanner(false);
   };
 
   if (!showBanner) return null;
@@ -117,7 +140,7 @@ function NotificationHandler() {
         </div>
         <div className="flex gap-2">
           <button 
-            onClick={() => setShowBanner(false)}
+            onClick={handleDismiss}
             className="px-3 py-2 text-xs font-bold text-slate-400 hover:text-slate-600"
           >
             Agora não
@@ -162,7 +185,7 @@ function ClientHub() {
       const list = Object.entries(map)
         .map(([id, v]) => ({ id, ...v }))
         .sort((a, b) => {
-          const favDiff = Number(Boolean(b.favorite)) - Number(Boolean(a.favorite));
+          const favDiff = Number(!!b.favorite) - Number(!!a.favorite);
           if (favDiff !== 0) return favDiff;
           return (b.lastVisitedAt || 0) - (a.lastVisitedAt || 0);
         });
@@ -183,6 +206,7 @@ function ClientHub() {
         candidate = url.pathname.replace(/^\/+/, '').split('/')[0] || '';
       }
     } catch {
+      // Texto que não é URL completa continua sendo tratado como possível slug.
     }
 
     const slug = sanitizeSlug(candidate);
@@ -209,7 +233,7 @@ function ClientHub() {
     setBusyId(est.id);
     try {
       await updateUserDoc(user.uid, {
-        [`saved_establishments.${est.id}.favorite`]: !Boolean(est.favorite)
+        [`saved_establishments.${est.id}.favorite`]: !est.favorite
       });
     } finally {
       setBusyId('');
@@ -316,7 +340,7 @@ function ClientHub() {
                   </div>
                   <div className="min-w-0 flex-1">
                     <p className="text-sm font-black text-slate-900 truncate">{est.nome || 'Estética'}</p>
-                    <p className="text-xs font-bold text-slate-500 truncate">{window.location.host}/{est.slug}</p>
+                    <p className="text-xs font-bold text-slate-500 truncate">{publicAppHost}/{est.slug}</p>
                   </div>
                 </div>
               </button>
@@ -355,11 +379,11 @@ function ClientHub() {
 
 function App() {
   return (
-    <>
+    <AppErrorBoundary>
       <LgpdConsent />
       <AuthProvider>
       <NotificationHandler />
-      <Router>
+      <Router future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
         <Suspense fallback={<RouteSuspenseFallback />}>
           <Routes>
           <Route path="/login" element={<Login />} />
@@ -373,7 +397,7 @@ function App() {
           } />
 
           <Route path="/client" element={
-            <ProtectedRoute allowedRoles={['cliente', 'client', 'any']}>
+            <ProtectedRoute allowedRoles={['cliente', 'client']}>
               <Layout>
                 <ClientHub />
               </Layout>
@@ -401,7 +425,7 @@ function App() {
           } />
 
           <Route path="/:slug/agenda" element={
-            <ProtectedRoute allowedRoles={['any']}>
+            <ProtectedRoute allowedRoles={['cliente', 'client']}>
               <Layout>
                 <ClientAppointmentsPage />
               </Layout>
@@ -409,7 +433,7 @@ function App() {
           } />
 
           <Route path="/:slug/anamnese/:appointmentId" element={
-            <ProtectedRoute allowedRoles={['any']}>
+            <ProtectedRoute allowedRoles={['cliente', 'client']}>
               <Layout>
                 <ClientAnamnesisPage />
               </Layout>
@@ -417,7 +441,7 @@ function App() {
           } />
 
           <Route path="/:slug/perfil" element={
-            <ProtectedRoute allowedRoles={['any']}>
+            <ProtectedRoute allowedRoles={['cliente', 'client']}>
               <Layout>
                 <ClientProfilePage />
               </Layout>
@@ -441,8 +465,8 @@ function App() {
           </Routes>
         </Suspense>
       </Router>
-    </AuthProvider>
-    </>
+      </AuthProvider>
+    </AppErrorBoundary>
   );
 }
 

@@ -11,7 +11,9 @@ import { db } from './firebase';
 export const DEFAULT_ESTABLISHMENT_SETTINGS = {
   horario_inicio: '08:00',
   horario_fim: '18:00',
-  dias_trabalho: [1, 2, 3, 4, 5, 6]
+  dias_trabalho: [1, 2, 3, 4, 5, 6],
+  booking_advance_days: 60,
+  client_monthly_booking_limit: 5
 };
 
 export const DEFAULT_MINISITE_SETTINGS = {
@@ -62,6 +64,7 @@ export const normalizeEstablishmentData = (data = {}) => {
         : 'Minha Estetica';
   const telefone = data.telefone || data.phone || '';
   const endereco = data.endereco || data.address || '';
+  const location = data.location || { privacy: 'full' };
   const descricao =
     data.descricao ||
     data.description ||
@@ -82,6 +85,7 @@ export const normalizeEstablishmentData = (data = {}) => {
     banner_url: data.banner_url || '',
     endereco,
     address: endereco,
+    location,
     horario_funcionamento: data.horario_funcionamento || buildBusinessHoursLabel(settings),
     politica_cancelamento:
       data.politica_cancelamento ||
@@ -125,6 +129,7 @@ export const buildEstablishmentPayload = (adminUid, data = {}) => {
     banner_url: normalized.banner_url,
     endereco: normalized.endereco,
     address: normalized.endereco,
+    location: normalized.location,
     horario_funcionamento: normalized.horario_funcionamento,
     politica_cancelamento: normalized.politica_cancelamento,
     profile_completed: normalized.profile_completed,
@@ -153,13 +158,13 @@ export const getWhatsAppUrl = (phone = '') => {
  */
 export const getEstablishmentBySlug = async (slug) => {
   const cleanSlug = sanitizeSlug(slug);
-  const q = query(collection(db, 'establishments'), where('slug', '==', cleanSlug));
+  const q = query(collection(db, 'public_establishments'), where('slug', '==', cleanSlug));
   const snap = await getDocs(q);
   
   if (snap.empty) return null;
   
   const doc = snap.docs[0];
-  return normalizeEstablishmentData({ id: doc.id, ...doc.data() });
+  return { id: doc.id, ...doc.data() };
 };
 
 /**
@@ -177,7 +182,7 @@ export const createEstablishment = async (adminUid, data) => {
  */
 export const isSlugAvailable = async (slug, currentEstablishmentId = null) => {
   const cleanSlug = sanitizeSlug(slug);
-  const q = query(collection(db, 'establishments'), where('slug', '==', cleanSlug));
+  const q = query(collection(db, 'public_establishments'), where('slug', '==', cleanSlug));
   const snap = await getDocs(q);
   
   if (snap.empty) return true;

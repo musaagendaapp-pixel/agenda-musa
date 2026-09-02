@@ -1,32 +1,27 @@
 import React, { useState, useEffect } from 'react';
 import { 
   CheckCircle2, 
-  Circle, 
   Image as ImageIcon, 
-  MapPin, 
   Clock, 
   PlusCircle, 
   ChevronRight,
-  Sparkles,
-  ArrowRight,
   X,
   Shield,
-  Phone,
   Store
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { db, storage } from '../../../services/firebase';
+import { db } from '../../../services/firebase';
 import { getAuth } from 'firebase/auth';
 import { doc, updateDoc, collection, addDoc, Timestamp } from 'firebase/firestore';
-import { ref as storageRef, uploadBytes, getDownloadURL } from 'firebase/storage';
 import { uploadToSupabase } from '../../../services/supabase';
 import BusinessInfoStep from './BusinessInfoStep';
 import WeeklyAvailabilityEditor from '../settings/WeeklyAvailabilityEditor';
 import CancellationPolicySettings from '../settings/CancellationPolicySettings';
 
-export default function OnboardingWizard({ establishment }) {
+export default function OnboardingWizard({ establishment, onClose }) {
   const [activeStep, setActiveStep] = useState(null);
   const [loading, setLoading] = useState(false);
+  const [skipping, setSkipping] = useState(false);
   const [logoUploading, setLogoUploading] = useState(false);
   
   // Bloquear rolagem do body quando um modal estiver aberto
@@ -54,13 +49,6 @@ export default function OnboardingWizard({ establishment }) {
       mandatory: true
     },
     { 
-      id: 'schedule', 
-      title: 'Horários de Funcionamento', 
-      desc: 'Defina quando você atende.', 
-      icon: Clock,
-      completed: establishment?.setup_steps?.schedule 
-    },
-    { 
       id: 'first_service', 
       title: 'Primeiro Serviço', 
       desc: 'Cadastre seu serviço principal.', 
@@ -68,6 +56,13 @@ export default function OnboardingWizard({ establishment }) {
       completed: establishment?.setup_steps?.first_service 
     },
     { 
+      id: 'schedule',
+      title: 'Horários de Funcionamento',
+      desc: 'Defina quando você atende.',
+      icon: Clock,
+      completed: establishment?.setup_steps?.schedule
+    },
+    {
       id: 'policy', 
       title: 'Política de Cancelamento', 
       desc: 'Regras de horários e faltas.', 
@@ -122,6 +117,7 @@ export default function OnboardingWizard({ establishment }) {
       setLoading(true);
       await addDoc(collection(db, 'services'), {
         ...service,
+        descricao: '',
         duracao: Number(service.duracao),
         preco: Number(service.preco),
         establishment_id: establishment.id,
@@ -160,8 +156,7 @@ export default function OnboardingWizard({ establishment }) {
 
     try {
       setLogoUploading(true);
-      const filePath = `establishments/${establishment.id}/logo-${Date.now()}`;
-      const url = await uploadToSupabase(file, 'bellizyuplo', filePath);
+      const url = await uploadToSupabase(file, { purpose: 'establishment-logo' });
       setLogoUrl(url);
     } catch (error) {
       console.error('Erro ao enviar foto:', error);
@@ -176,6 +171,16 @@ export default function OnboardingWizard({ establishment }) {
   return (
     <div className="min-h-screen bg-pink-50/30 p-4 sm:p-8 relative">
       <div className="max-w-2xl mx-auto space-y-8 py-6">
+        {onClose && (
+          <button
+            type="button"
+            onClick={onClose}
+            className="inline-flex items-center gap-2 rounded-2xl border border-pink-100 bg-white px-4 py-3 text-xs font-black text-slate-600 shadow-sm transition-all hover:border-pink-200 hover:text-pink-600"
+          >
+            <X size={16} />
+            Voltar às configurações
+          </button>
+        )}
         
         {/* Welcome Header */}
         <motion.div 
@@ -183,9 +188,10 @@ export default function OnboardingWizard({ establishment }) {
           animate={{ y: 0, opacity: 1 }}
           className="text-center space-y-1"
         >
-          <h1 className="text-3xl font-black text-gray-900 tracking-tight">🎉 Quase lá!</h1>
+          <span className="inline-flex rounded-full bg-pink-100 px-3 py-1 text-[10px] font-black uppercase tracking-[0.18em] text-pink-600">Conta criada com sucesso</span>
+          <h1 className="text-3xl font-black text-gray-900 tracking-tight">Agora, vamos preparar sua estética</h1>
           <p className="text-gray-500 font-bold text-sm max-w-xs mx-auto leading-relaxed">
-            Configure seu espaço para receber agendamentos.
+            Leva poucos minutos. Seus dados ficam salvos a cada etapa.
           </p>
         </motion.div>
 
@@ -207,6 +213,7 @@ export default function OnboardingWizard({ establishment }) {
                 <button
                   onClick={async () => {
                     try {
+                      setSkipping(true);
                       if (!establishment?.id) throw new Error('establishment.id ainda é null!');
                       const auth = getAuth();
                       const uid = auth.currentUser?.uid;
@@ -222,6 +229,9 @@ export default function OnboardingWizard({ establishment }) {
                       await updateDoc(estRef, payload);
                       console.log('%c✅ [OnboardingWizard] Pular Todas OK!',
                         'color:#10b981;font-weight:bold');
+                      // Garante a saída imediata do onboarding mesmo se a
+                      // atualização do listener em tempo real estiver lenta.
+                      window.location.reload();
                     } catch (errSkip) {
                       console.group('%c❌ [OnboardingWizard] ERRO NO BOTÃO PULAR TODAS!',
                         'background:#7f1d1d;color:white;padding:4px 10px;border-radius:6px;font-weight:bold');
@@ -238,11 +248,13 @@ export default function OnboardingWizard({ establishment }) {
                       }
                       console.groupEnd();
                       alert('Erro ao pular etapas: ' + (errSkip?.message || errSkip));
+                      setSkipping(false);
                     }
                   }}
+                  disabled={skipping}
                   className="text-[9px] font-black uppercase tracking-widest bg-pink-50 text-pink-600 hover:bg-pink-600 hover:text-white px-3 py-1.5 rounded-lg transition-all border border-pink-100 shadow-sm"
                 >
-                  Pular todas
+                  {skipping ? 'Liberando painel...' : 'Pular todas'}
                 </button>
               )}
             </div>

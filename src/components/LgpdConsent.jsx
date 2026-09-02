@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Cookie, X, FileText, Scale, CheckCircle2 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { updateUserDoc } from '../services/firebase';
@@ -18,22 +18,6 @@ import { updateUserDoc } from '../services/firebase';
  */
 
 const LS_KEY = 'musa_lgpd_consent_v1';
-
-const writeConsent = (version = 1) => {
-  try {
-    const payload = JSON.stringify({
-      version,
-      acceptedAt: new Date().toISOString(),
-      source: 'banner',
-      userAgent: typeof navigator !== 'undefined' ? navigator.userAgent : null,
-    });
-    localStorage.setItem(LS_KEY, payload);
-    return payload;
-  } catch {
-    // localStorage indisponível (privacy mode) — não bloqueia UX.
-    return null;
-  }
-};
 
 const hasConsent = () => {
   try {
@@ -138,6 +122,38 @@ export default function LgpdConsent() {
     return undefined;
   }, []);
 
+  const persistServerSide = useCallback(async (payload) => {
+    if (!user?.uid) return;
+    try {
+      await updateUserDoc(user.uid, {
+        aceitou_lgpd_em: payload.acceptedAt,
+        aceitou_lgpd_version: payload.version,
+        aceitou_lgpd_source: payload.source,
+        aceitou_lgpd_ua: payload.userAgent
+      });
+    } catch (err) {
+      // Evita quebrar UX por erro de gravação server-side.
+      // O localStorage já foi gravado de qualquer forma.
+      console.warn("[LGPD] Aviso: não foi possível salvar consentimento server-side.", err?.message || err);
+    }
+  }, [user?.uid]);
+
+  const accept = useCallback((source = 'banner') => {
+    try {
+      const payload = {
+        version: 1,
+        acceptedAt: new Date().toISOString(),
+        source,
+        userAgent: typeof navigator !== 'undefined' ? navigator.userAgent : null,
+      };
+      localStorage.setItem(LS_KEY, JSON.stringify(payload));
+      persistServerSide(payload);
+    } catch {
+      // privacy mode: ignore
+    }
+    setShowBanner(false);
+  }, [persistServerSide]);
+
   // ------------------------------------------------------------
   // Escuta o CustomEvent disparado pelo LgpdFooterLinks
   // (ou qualquer outra tela que queira abrir Política / Termos).
@@ -160,39 +176,7 @@ export default function LgpdConsent() {
     };
     window.addEventListener('musa:lgpd', handler);
     return () => window.removeEventListener('musa:lgpd', handler);
-  }, [user]);
-
-  const persistServerSide = async (payload) => {
-    if (!user?.uid) return;
-    try {
-      await updateUserDoc(user.uid, {
-        aceitou_lgpd_em: payload.acceptedAt,
-        aceitou_lgpd_version: payload.version,
-        aceitou_lgpd_source: payload.source,
-        aceitou_lgpd_ua: payload.userAgent
-      });
-    } catch (err) {
-      // Evita quebrar UX por erro de gravação server-side.
-      // O localStorage já foi gravado de qualquer forma.
-      console.warn("[LGPD] Aviso: não foi possível salvar consentimento server-side.", err?.message || err);
-    }
-  };
-
-  const accept = (source = 'banner') => {
-    try {
-      const payload = {
-        version: 1,
-        acceptedAt: new Date().toISOString(),
-        source,
-        userAgent: typeof navigator !== 'undefined' ? navigator.userAgent : null,
-      };
-      localStorage.setItem(LS_KEY, JSON.stringify(payload));
-      persistServerSide(payload);
-    } catch {
-      // privacy mode: ignore
-    }
-    setShowBanner(false);
-  };
+  }, [accept]);
 
   const openPrivacy = () => {
     if (showBanner) { accept('privacy-link'); }

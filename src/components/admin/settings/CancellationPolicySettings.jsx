@@ -1,8 +1,7 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import { Shield, Clock, AlertTriangle, Save, CheckCircle2 } from 'lucide-react';
 import { db } from '../../../services/firebase';
 import { doc, updateDoc } from 'firebase/firestore';
-import { motion, AnimatePresence } from 'framer-motion';
 
 export default function CancellationPolicySettings({ establishment, onSave }) {
   const [loading, setLoading] = useState(false);
@@ -92,7 +91,7 @@ export default function CancellationPolicySettings({ establishment, onSave }) {
             </div>
           </div>
           <p className="text-xs text-gray-400 leading-relaxed">
-            Após este tempo, você poderá marcar como "falta" e liberar o horário.
+            Após este tempo, você poderá marcar como &quot;falta&quot; e liberar o horário.
           </p>
         </div>
       </div>

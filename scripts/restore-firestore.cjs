@@ -12,6 +12,7 @@
  *
  * Flags opcionais:
  *   --dry-run           : não escreve nada, só valida estrutura e calcula totals.
+ *   --confirm            : obrigatório para uma restauração real.
  *   --only COLECAO      : restaura APENAS a coleção informada. Ex: --only users
  *   --exclude COLECAO   : pula a coleção informada. Ex: --exclude notifications
  *   --batch-size N      : quantos docs por batch write (default 250).
@@ -32,7 +33,23 @@ try {
 }
 
 try {
-  if (admin.apps.length === 0) admin.initializeApp();
+  if (admin.apps.length === 0) {
+    const credentialsPath = process.env.GOOGLE_APPLICATION_CREDENTIALS;
+    if (!credentialsPath || !fs.existsSync(credentialsPath)) {
+      throw new Error('Arquivo de credencial não encontrado em GOOGLE_APPLICATION_CREDENTIALS.');
+    }
+    const serviceAccount = JSON.parse(fs.readFileSync(credentialsPath, 'utf8'));
+    if (serviceAccount.type !== 'service_account' || !serviceAccount.project_id || !serviceAccount.private_key) {
+      throw new Error('A credencial informada não é uma chave de conta de serviço válida.');
+    }
+    if (serviceAccount.project_id !== 'estetica-f543c') {
+      throw new Error(`A chave pertence ao projeto "${serviceAccount.project_id}", não ao projeto "estetica-f543c".`);
+    }
+    admin.initializeApp({
+      credential: admin.credential.cert(serviceAccount),
+      projectId: serviceAccount.project_id,
+    });
+  }
 } catch (e) {
   console.error(
     '[restore] ❌ Autenticação falhou.\n' +
@@ -52,6 +69,7 @@ const findFlag = (name) => {
   return argv[i + 1] ?? true;
 };
 const dryRun = findFlag('dry-run') !== null;
+const confirm = findFlag('confirm') !== null;
 const only = findFlag('only');
 const exclude = findFlag('exclude');
 const batchSize = Number(findFlag('batch-size')) || 250;
@@ -64,6 +82,17 @@ if (!fileArg) {
     '     npm run restore:firestore -- backups/firestore/2026-08-03_15-30-00.json\n'
   );
   process.exit(3);
+}
+
+if (!dryRun && !confirm) {
+  console.error(
+    '\n[restore] ❌ Operação bloqueada por segurança.\n\n' +
+    '   Primeiro valide sem gravar:\n' +
+    '     npm run restore:firestore -- backups/firestore/SEU_ARQUIVO.json --dry-run\n\n' +
+    '   Para restaurar de verdade, informe --confirm:\n' +
+    '     npm run restore:firestore -- backups/firestore/SEU_ARQUIVO.json --confirm\n'
+  );
+  process.exit(8);
 }
 const filePath = path.resolve(process.cwd(), fileArg);
 if (!fs.existsSync(filePath)) {

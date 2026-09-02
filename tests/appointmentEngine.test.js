@@ -29,11 +29,12 @@ import { describe, it, expect } from 'vitest';
 import {
   calculateAvailableSlotsEngine,
   getBusySlotsFromAppointment,
+  filterSlotsWithCustomerConflicts,
   normalizeProfId,
   BLOCKED_STATUSES,
   APPOINTMENT_STATUS,
 } from '../src/services/appointmentEngine.js';
-import { format, addMinutes, setHours, setMinutes, setSeconds, setMilliseconds } from 'date-fns';
+import { format, setHours, setMinutes, setSeconds, setMilliseconds } from 'date-fns';
 
 // ------------------------------------------------------------------
 // Helpers de conveniência
@@ -94,6 +95,15 @@ describe('Musa Agenda — Motor Sequencial (Puro)', () => {
     expect(slots).toHaveLength(19);
     expect(format(slots[0], 'HH:mm')).toBe('08:00');
     expect(format(slots[slots.length - 1], 'HH:mm')).toBe('17:00');
+  });
+
+  it('T2b — cliente com atendimento às 08h não recebe 08h nem 08h30 para outro profissional', () => {
+    const candidateSlots = [baseDate(8), baseDate(8, 30), baseDate(9)];
+    const sameCustomerAppointment = mkAppointment('liza', 8, 0, 60, 'scheduled');
+
+    const filtered = filterSlotsWithCustomerConflicts(candidateSlots, 30, [sameCustomerAppointment]);
+
+    expect(filtered.map((slot) => format(slot, 'HH:mm'))).toEqual(['09:00']);
   });
 
   it('T3 — Buffer 15min retira slot 11:00, deixa apenas 10:30 → 11:15 livre', () => {
@@ -298,7 +308,25 @@ describe('Musa Agenda — Motor Sequencial (Puro)', () => {
     expect(fmtCom).toContain('08:00');
   });
 
-  it('T15 — Múltiplos profissionais: UM ocupado invalida TODO o slot (REGRA CADEIA COMPLETA)', () => {
+  it('T15 — Dois profissionais distintos podem atender no mesmo horário, mas a mesma profissional não', () => {
+    const day = baseDate();
+    // Cliente A reservou 08:00 com a dona Liza (owner).
+    const appointmentWithOwner = mkAppointment('owner', 8, 0, 60, 'scheduled', 'Cliente A');
+
+    // Cliente B pode reservar 08:00 com a funcionária Ana, pois é outra profissional.
+    const employeeResult = calculateAvailableSlotsEngine(day, [mkServiceAssignment(60, 'funcionaria-ana')], {
+      settings: defaultSettings(), now: longAgo, activeAppointments: [appointmentWithOwner],
+    });
+    expect(employeeResult.slots.map((slot) => format(slot, 'HH:mm'))).toContain('08:00');
+
+    // Um segundo atendimento com a dona no mesmo horário deve ser bloqueado.
+    const ownerResult = calculateAvailableSlotsEngine(day, [mkServiceAssignment(60, 'owner')], {
+      settings: defaultSettings(), now: longAgo, activeAppointments: [appointmentWithOwner],
+    });
+    expect(ownerResult.slots.map((slot) => format(slot, 'HH:mm'))).not.toContain('08:00');
+  });
+
+  it('T16 — Múltiplos profissionais: UM ocupado invalida TODO o slot (REGRA CADEIA COMPLETA)', () => {
     const day = baseDate();
     // Agendamento p1 10:00..10:30.
     // Combo: svcA(p1, 30min) + svcB(p2, 30min). Sequencial.
@@ -317,7 +345,7 @@ describe('Musa Agenda — Motor Sequencial (Puro)', () => {
     expect(fmt).toContain('10:30');
   });
 
-  it('T16 — Múltiplos profissionais: AMBOS livres → slot ACEITO', () => {
+  it('T17 — Múltiplos profissionais: AMBOS livres → slot ACEITO', () => {
     const day = baseDate();
     const assignments = [
       mkServiceAssignment(30, 'p1'),
@@ -331,7 +359,7 @@ describe('Musa Agenda — Motor Sequencial (Puro)', () => {
     expect(fmt).toContain('10:30');
   });
 
-  it('T17 — Pausa/Intervalo (isBreak) NÃO GERA buffer', () => {
+  it('T18 — Pausa/Intervalo (isBreak) NÃO GERA buffer', () => {
     const day = baseDate();
     // Almoço 10:00..10:30 (é isBreak=true). Buffer geral é 15min.
     // Como é PAUSA, 10:30 deve ser o PRIMEIRO slot livre e NÃO deve haver buffer extra (10:45).
@@ -352,7 +380,7 @@ describe('Musa Agenda — Motor Sequencial (Puro)', () => {
     expect(fmt).toContain('10:30');
   });
 
-  it('T18 — Slot Interval 15 min → grade 41 slots (08:00..17:45 a 15 em 15)', () => {
+  it('T19 — Slot Interval 15 min → grade 41 slots (08:00..17:45 a 15 em 15)', () => {
     const day = baseDate();
     const settings = { ...defaultSettings(), slot_interval: 15 };
     const { slots } = calculateAvailableSlotsEngine(day, [mkServiceAssignment(15, 'owner')], {
@@ -363,7 +391,7 @@ describe('Musa Agenda — Motor Sequencial (Puro)', () => {
     expect(format(slots[39], 'HH:mm')).toBe('17:45');
   });
 
-  it('T19 — Status CANCELLED não bloqueia a agenda', () => {
+  it('T20 — Status CANCELLED não bloqueia a agenda', () => {
     const day = baseDate();
     const apps = [
       mkAppointment('owner', 10, 0, 30, 'cancelled'),
@@ -379,7 +407,7 @@ describe('Musa Agenda — Motor Sequencial (Puro)', () => {
     expect(fmt).toContain('11:00');
   });
 
-  it('T20 — Audit logs explica o porquê de cada slot inválido (auditoria)', () => {
+  it('T21 — Audit logs explica o porquê de cada slot inválido (auditoria)', () => {
     const day = baseDate();
     const app = mkAppointment('p1', 10, 0, 30, 'scheduled', 'Joana');
     const { audit } = calculateAvailableSlotsEngine(day, [mkServiceAssignment(30, 'p1')], {

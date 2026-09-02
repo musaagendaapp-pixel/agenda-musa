@@ -7,7 +7,8 @@ export default function MiniSiteRenderer({
   establishment, 
   onBookClick, 
   settings,
-  services
+  services,
+  children
 }) {
   // Mescla as configurações atuais com os padrões para evitar erros
   const activeSettings = { ...DEFAULT_SETTINGS, ...settings };
@@ -59,6 +60,8 @@ export default function MiniSiteRenderer({
           services={services || []}
         />
       </div>
+
+      {children}
 
       {/* Rodapé LGPD — visível em TODOS os temas do minisite público */}
       <footer className="w-full border-t border-slate-100 bg-white/60 backdrop-blur py-6 px-4">

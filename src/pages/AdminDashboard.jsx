@@ -1,10 +1,9 @@
-import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
+import React, { lazy, useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useAuth } from '../contexts/AuthContext';
-import { db, storage } from '../services/firebase';
+import { db } from '../services/firebase';
 import { 
   collection, 
   query, 
-  orderBy, 
   getDocs, 
   addDoc, 
   deleteDoc, 
@@ -13,60 +12,31 @@ import {
   Timestamp, 
   where,
   getDoc,
-  setDoc,
   onSnapshot,
   writeBatch
 } from 'firebase/firestore';
-import { ref as storageRef, uploadBytes, getDownloadURL } from 'firebase/storage';
 import { uploadToSupabase } from '../services/supabase';
-import { anamnesisService } from '../services/anamnesisService';
-import { format, startOfDay, endOfDay, isSameDay, startOfMonth, endOfMonth, addMinutes, isAfter, subDays, startOfYear, endOfYear, addDays } from 'date-fns';
-import { ptBR, enUS } from 'date-fns/locale';
+import { format, startOfDay, endOfDay, startOfMonth, endOfMonth, addMinutes, isAfter, subDays, startOfYear, endOfYear } from 'date-fns';
+import { ptBR } from 'date-fns/locale';
 import { maskPhone, validatePhone } from '../utils/formatters';
 import { 
-  Plus, 
-  Pencil,
   Trash2, 
   Star,
-  Calendar, 
-  Settings, 
   Clock, 
   Users, 
-  TrendingUp, 
-  DollarSign, 
   CalendarCheck,
-  PlusCircle,
   ChevronRight,
-  ChevronLeft,
   X,
   Sparkles,
-  User,
   Store,
-  MapPin,
-  Phone,
-  Smartphone,
-  LogOut,
-  Instagram,
-  Camera,
-  Image as ImageIcon,
   ClipboardList,
-  Shield,
   ShieldAlert,
-  Link as LinkIcon,
-  ExternalLink,
   CheckCircle,
   AlertCircle,
-  RefreshCw,
-  CreditCard,
   Crown,
-  Gift,
-  Zap,
   Check,
   Percent,
   MessageCircle,
-  MessageCircleMore,
-  ChevronDown,
-  ChevronUp,
   Mail,
   Info,
   Lock,
@@ -74,55 +44,50 @@ import {
   Eye,
   EyeOff,
   FileDown,
-  Share2,
-  Save,
   Undo2
 } from 'lucide-react';
 import { isSlugAvailable, sanitizeSlug } from '../services/establishmentService';
-import { createAppointment, APPOINTMENT_STATUS, normalizeStatus, getAvailableSlots, getMultiProfessionalAvailableSlots } from '../services/appointmentService';
-import { recordAppointmentTransaction, getTransactions, markCommissionAsPaid } from '../services/financeService';
+import { createAppointment, APPOINTMENT_STATUS, normalizeStatus } from '../services/appointmentService';
+import { finalizeAppointmentFinancially, getTransactions, markCommissionAsPaid } from '../services/financeService';
 import { 
   createManagedStaffAccount, 
   deleteManagedStaffAccount
 } from '../services/teamService';
 import OnboardingWizard from '../components/admin/onboarding/OnboardingWizard';
-import WeeklyAvailabilityEditor from '../components/admin/settings/WeeklyAvailabilityEditor';
-import CancellationPolicySettings from '../components/admin/settings/CancellationPolicySettings';
-import AvailabilityCalendar from '../components/admin/settings/AvailabilityCalendar';
-import AnamnesisManager from '../components/admin/settings/AnamnesisManager';
-import ReminderManager from '../components/admin/dashboard/ReminderManager';
 import ProfessionalAvatar from '../components/admin/dashboard/ProfessionalAvatar';
 import AnamnesisForm from '../components/client/AnamnesisForm';
-import NextAppointmentSection from '../components/admin/dashboard/NextAppointmentSection';
-import AppointmentCalendar from '../components/admin/dashboard/AppointmentCalendar';
 import SidebarContent from '../components/admin/dashboard/SidebarContent';
 import AppointmentDetailsModal from '../components/admin/dashboard/AppointmentDetailsModal';
 import SubscriptionGuard from '../components/admin/dashboard/SubscriptionGuard';
-import OverviewSection from '../components/admin/dashboard/sections/OverviewSection';
-import RelatoriosSection from '../components/admin/dashboard/sections/RelatoriosSection';
-import AssinaturaSection from '../components/admin/dashboard/sections/AssinaturaSection';
-import HorariosSection from '../components/admin/dashboard/sections/HorariosSection';
-import AnamneseSection from '../components/admin/dashboard/sections/AnamneseSection';
-import LembretesSection from '../components/admin/dashboard/sections/LembretesSection';
-import ServicosSection from '../components/admin/dashboard/sections/ServicosSection';
-import MinisiteSection from '../components/admin/dashboard/sections/MinisiteSection';
-import EquipeSection from '../components/admin/dashboard/sections/EquipeSection';
-import ClientesSection from '../components/admin/dashboard/sections/ClientesSection';
-import AgendaSection from '../components/admin/dashboard/sections/AgendaSection';
-import FinancasSection from '../components/admin/dashboard/sections/FinancasSection';
-import ConfigSection from '../components/admin/dashboard/sections/ConfigSection';
 import { subscriptionService } from '../services/subscriptionService';
-import { createInternalNotification, createClientNotification, createAppointmentEventNotification } from '../services/notificationService';
-import ScheduleSection from '../components/client/ScheduleSection';
+import { createClientNotification, createAppointmentEventNotification } from '../services/notificationService';
 import { MobileTopbar, MobileDrawer } from '../components/admin/dashboard/MobileNavigation';
 import { motion, AnimatePresence } from 'framer-motion';
 import { LAYOUTS, PALETTES, DEFAULT_SETTINGS } from '../components/client/minisite/registry';
 import MiniSiteRenderer from '../components/client/minisite/MiniSiteRenderer';
 import html2canvas from 'html2canvas';
 import jsPDF from 'jspdf';
+import { debugConsole as console } from '../utils/debugConsole';
+import { buildPublicUrl } from '../utils/appUrl';
+import { getClientBookingRestrictions, setClientBookingRestriction } from '../services/clientRestrictionService';
+
+// Cada área administrativa é baixada somente quando aberta. Isso reduz o
+// primeiro carregamento do painel, especialmente em celulares.
+const OverviewSection = lazy(() => import('../components/admin/dashboard/sections/OverviewSection'));
+const RelatoriosSection = lazy(() => import('../components/admin/dashboard/sections/RelatoriosSection'));
+const AssinaturaSection = lazy(() => import('../components/admin/dashboard/sections/AssinaturaSection'));
+const HorariosSection = lazy(() => import('../components/admin/dashboard/sections/HorariosSection'));
+const AnamneseSection = lazy(() => import('../components/admin/dashboard/sections/AnamneseSection'));
+const LembretesSection = lazy(() => import('../components/admin/dashboard/sections/LembretesSection'));
+const ServicosSection = lazy(() => import('../components/admin/dashboard/sections/ServicosSection'));
+const MinisiteSection = lazy(() => import('../components/admin/dashboard/sections/MinisiteSection'));
+const EquipeSection = lazy(() => import('../components/admin/dashboard/sections/EquipeSection'));
+const ClientesSection = lazy(() => import('../components/admin/dashboard/sections/ClientesSection'));
+const AgendaSection = lazy(() => import('../components/admin/dashboard/sections/AgendaSection'));
+const FinancasSection = lazy(() => import('../components/admin/dashboard/sections/FinancasSection'));
+const ConfigSection = lazy(() => import('../components/admin/dashboard/sections/ConfigSection'));
 
 const DESCRIPTION_LIMIT = 140;
-const POLICY_LIMIT = 220;
 const SERVICE_DESCRIPTION_LIMIT = 160;
 
 // Helper para converter data do Firestore com segurança
@@ -136,19 +101,6 @@ const createPseudoTimestamp = (ms) => ({
   toMillis: () => ms,
   toDate: () => new Date(ms)
 });
-
-// Helper para formatar telefone
-const formatPhone = (phone) => {
-  if (!phone) return 'Não informado';
-  const cleaned = phone.replace(/\D/g, '');
-  if (cleaned.length === 11) {
-    return `(${cleaned.substring(0, 2)}) ${cleaned.substring(2, 7)}-${cleaned.substring(7)}`;
-  }
-  if (cleaned.length === 10) {
-    return `(${cleaned.substring(0, 2)}) ${cleaned.substring(2, 6)}-${cleaned.substring(6)}`;
-  }
-  return phone;
-};
 
 export default function AdminDashboard() {
   const { user, establishment, logout, recoverAdminEstablishmentMissing } = useAuth();
@@ -186,9 +138,7 @@ export default function AdminDashboard() {
   const [tempSlug, setTempSlug] = useState(establishment?.slug || '');
   const [slugSaving, setSlugSaving] = useState(false);
   const [slugSaved, setSlugSaved] = useState(false);
-  const [isPolicyOpen, setIsPolicyOpen] = useState(false);
   const [logoUploading, setLogoUploading] = useState(false);
-  const [photoUploading, setPhotoUploading] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
   const [isClientModalOpen, setIsClientModalOpen] = useState(false);
   const [isServiceModalOpen, setIsServiceModalOpen] = useState(false);
@@ -204,12 +154,13 @@ export default function AdminDashboard() {
   const [selectedApp, setSelectedApp] = useState(null);
   const [isAppDetailsModalOpen, setIsAppDetailsModalOpen] = useState(false);
   const [editingNote, setEditingNote] = useState({ id: null, text: '' });
-  const [openConfigSection, setOpenConfigSection] = useState('link'); // 'link', 'visual', 'perfil'
+  const [openConfigSection, setOpenConfigSection] = useState(null);
   const [isSavingNote, setIsSavingNote] = useState(false);
   const [notifications, setNotifications] = useState([]);
   const [showNotifications, setShowNotifications] = useState(false);
   const [seenReminderIds, setSeenReminderIds] = useState([]);
   const [forceShowOnboarding, setForceShowOnboarding] = useState(false);
+  const [isSetupReminderDismissed, setIsSetupReminderDismissed] = useState(false);
 
   // B-11: Desfazer cancelamento appointment (janela 2 min)
   const undoLastCancelRef = useRef(null);
@@ -305,8 +256,6 @@ export default function AdminDashboard() {
       
       // Dados do novo agendamento baseados no antigo
       const start = newSlot;
-      const dur = appointment.total_duration || appointment.duration || 30;
-      
       // Recalcula o itinerário para o novo horário
       let currentOffset = 0;
       const newServices = (appointment.services || []).map(s => {
@@ -416,7 +365,6 @@ export default function AdminDashboard() {
 
   // Lógica de Permissões por Plano
   const userPlan = establishment?.plan || establishment?.subscription?.plan || 'bronze'; // bronze, silver, gold
-  const subscriptionStatus = subscriptionService.checkSubscriptionStatus(establishment);
   
   const hasAccess = (feature) => {
     if (!establishment?.subscription) return false;
@@ -460,8 +408,13 @@ export default function AdminDashboard() {
     // Tratamento de Retorno de Pagamento (Mercado Pago)
     const params = new URLSearchParams(window.location.search);
     const paymentStatus = params.get('payment');
+    const subscriptionReturn = params.get('subscription');
     
-    if (paymentStatus === 'success') {
+    if (subscriptionReturn === 'return') {
+      showToast("Autorização recebida! Estamos confirmando sua assinatura automática.", "success");
+      window.history.replaceState({}, document.title, window.location.pathname);
+      setTimeout(() => window.location.reload(), 3000);
+    } else if (paymentStatus === 'success') {
       showToast("Pagamento aprovado! Sua assinatura está sendo ativada.", "success");
       // Limpa os parâmetros da URL para não repetir o toast
       window.history.replaceState({}, document.title, window.location.pathname);
@@ -542,7 +495,7 @@ export default function AdminDashboard() {
     });
 
     return reminders.slice(0, 8);
-  }, [allAppointments, seenReminderIds]);
+  }, [allAppointments, seenReminderIds, user?.tipo, user?.professional_id]);
 
   const uiNotifications = useMemo(() => {
     let merged = [...autoReminderNotifications, ...notifications];
@@ -571,7 +524,7 @@ export default function AdminDashboard() {
       return dateB - dateA;
     });
     return merged;
-  }, [autoReminderNotifications, notifications]);
+  }, [autoReminderNotifications, notifications, user?.tipo, user?.professional_id]);
 
   const hasUnreadUiNotifications = uiNotifications.some((n) => !n.read);
 
@@ -585,6 +538,7 @@ export default function AdminDashboard() {
       try {
         localStorage.setItem(`seen_admin_reminders_${establishment.id}`, JSON.stringify(next));
       } catch {
+        // O cache local é apenas uma conveniência para a interface.
       }
       return next;
     });
@@ -602,7 +556,6 @@ export default function AdminDashboard() {
     }).length;
   }, [allAppointments]);
 
-  const isLimitReached = userPlan === 'bronze' && monthlyAppointmentsCount >= 100;
   const [deleteConfirmModal, setDeleteConfirmModal] = useState({ open: false, client: null });
   const [toast, setToast] = useState({ show: false, message: '', type: 'success' });
 
@@ -663,11 +616,16 @@ export default function AdminDashboard() {
       const data = await getTransactions(
         establishment.id, 
         financeFilter.startDate, 
-        financeFilter.endDate
+        financeFilter.endDate,
+        user?.tipo === 'staff' ? user.professional_id : null
       );
       setFinanceTransactions(data);
 
       // Busca Despesas
+      if (user?.tipo === 'staff') {
+        setExpenses([]);
+        return;
+      }
       const expQuery = query(
         collection(db, "expenses"),
         where("establishment_id", "==", establishment.id)
@@ -686,7 +644,7 @@ export default function AdminDashboard() {
     } finally {
       setFinanceLoading(false);
     }
-  }, [establishment?.id, financeFilter.startDate, financeFilter.endDate]);
+  }, [establishment?.id, financeFilter, user?.tipo, user?.professional_id]);
 
   const handleAddExpense = async (e) => {
     e.preventDefault();
@@ -782,18 +740,6 @@ export default function AdminDashboard() {
   // Helper para mostrar notificações
   const showToast = (message, type = 'success') => {
     // Adiciona notificação interna para o Admin se for um cancelamento
-    if (message.includes("cancelado") && type === 'success') {
-      const professionalId = user?.uid || 'owner';
-      const q = query(
-        collection(db, "notifications"),
-        where("establishment_id", "==", establishment.id),
-        where("professional_id", "==", professionalId),
-        where("type", "==", "appointment_cancelled"),
-        where("read", "==", false)
-      );
-      // Não precisa fazer nada aqui, o listener de notificações do admin cuidará de mostrar no sino
-    }
-
     setToast({ show: true, message, type });
     setTimeout(() => setToast({ show: false, message: '', type: 'success' }), 3000);
   };
@@ -802,7 +748,6 @@ export default function AdminDashboard() {
   const subscription = establishment?.subscription || { status: 'trial', trial_ends_at: null };
   const trialEndsAt = safeToDate(subscription.trial_ends_at);
   const isTrialExpired = subscription.status === 'trial' && new Date() > trialEndsAt;
-  const daysRemaining = Math.max(0, Math.ceil((trialEndsAt - new Date()) / (1000 * 60 * 60 * 24)));
 
   const currentPlan = PLANS.find(plan => plan.id === userPlan) || PLANS[0];
   const currentPlanName = currentPlan?.name || 'Essencial';
@@ -823,7 +768,7 @@ export default function AdminDashboard() {
     if (establishment?.slug && !tempSlug) {
       setTempSlug(establishment.slug);
     }
-  }, [establishment?.slug]);
+  }, [establishment?.slug, tempSlug]);
   const [newService, setNewService] = useState({ 
     nome: '', 
     descricao: '', 
@@ -870,13 +815,6 @@ export default function AdminDashboard() {
   console.log('Se isProfileIncomplete=false + loading=false → Dashboard completo');
   console.groupEnd();
 
-  // Cálculo de progresso do setup steps para o banner
-  const SETUP_STEPS_KEYS = ['info_basica', 'logo', 'schedule', 'first_service', 'policy'];
-  const setupSteps = establishment?.setup_steps || {};
-  const setupCompleted = SETUP_STEPS_KEYS.filter(k => setupSteps[k] === true).length;
-  const setupProgressPercent = Math.round((setupCompleted / SETUP_STEPS_KEYS.length) * 100);
-  const isSetupIncomplete = setupCompleted < SETUP_STEPS_KEYS.length;
-
   // States usados nos checks de lançamento (declarados antes para evitar TDZ)
   const [businessSettings, setBusinessSettings] = useState({
     horario_inicio: '08:00',
@@ -903,6 +841,26 @@ export default function AdminDashboard() {
     return list;
   })();
   const missingLaunchCount = missingLaunchChecks.length;
+  const setupReminderStorageKey = establishment?.id
+    ? `musa_setup_reminder_dismissed_${establishment.id}`
+    : null;
+  const establishmentCreatedAt = establishment?.createdAt?.toDate?.()
+    || (establishment?.createdAt ? new Date(establishment.createdAt) : null);
+  const isWithinSetupReminderWindow = !establishmentCreatedAt
+    || (Date.now() - establishmentCreatedAt.getTime()) <= 2 * 24 * 60 * 60 * 1000;
+  const shouldShowSetupReminder = missingLaunchCount > 0
+    && isWithinSetupReminderWindow
+    && !isSetupReminderDismissed;
+
+  useEffect(() => {
+    if (!setupReminderStorageKey) return;
+    setIsSetupReminderDismissed(localStorage.getItem(setupReminderStorageKey) === 'true');
+  }, [setupReminderStorageKey]);
+
+  const dismissSetupReminder = () => {
+    if (setupReminderStorageKey) localStorage.setItem(setupReminderStorageKey, 'true');
+    setIsSetupReminderDismissed(true);
+  };
   const [profileInfo, setProfileInfo] = useState({
     nome: '',
     endereco: '',
@@ -914,7 +872,8 @@ export default function AdminDashboard() {
     banner_url: '',
     instagram: '',
     horario_funcionamento: '',
-    politica_cancelamento: ''
+    politica_cancelamento: '',
+    location: { privacy: 'full' }
   });
   const [minisiteSettings, setMinisiteSettings] = useState(DEFAULT_SETTINGS);
   const [openSection, setOpenSection] = useState(null); // Todas as abas começam fechadas
@@ -933,7 +892,8 @@ export default function AdminDashboard() {
         banner_url: establishment.banner_url || '',
         instagram: establishment.instagram || '',
         horario_funcionamento: establishment.horario_funcionamento || '',
-        politica_cancelamento: establishment.politica_cancelamento || ''
+        politica_cancelamento: establishment.politica_cancelamento || '',
+        location: establishment.location || { privacy: 'full' }
       });
       setBusinessSettings(establishment.settings || {
         horario_inicio: '08:00',
@@ -968,10 +928,20 @@ export default function AdminDashboard() {
   useEffect(() => {
     if (!establishment?.id) return;
 
-    const q = query(
-      collection(db, "appointments"),
-      where("establishment_id", "==", establishment.id)
-    );
+    if (user?.tipo === 'staff' && !user?.professional_id) {
+      setAllAppointments([]);
+      return;
+    }
+
+    const q = user?.tipo === 'staff'
+      ? query(
+          collection(db, "appointments"),
+          where("professional_ids", "array-contains", user.professional_id)
+        )
+      : query(
+          collection(db, "appointments"),
+          where("establishment_id", "==", establishment.id)
+        );
 
     const unsubscribe = onSnapshot(q, (snapshot) => {
       let apps = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
@@ -988,6 +958,11 @@ export default function AdminDashboard() {
   useEffect(() => {
     if (!establishment?.id) return;
 
+    if (user?.tipo === 'staff') {
+      setManualClients([]);
+      return;
+    }
+
     const q = query(
       collection(db, "manual_clients"),
       where("establishment_id", "==", establishment.id)
@@ -1002,14 +977,14 @@ export default function AdminDashboard() {
     });
 
     return () => unsubscribe();
-  }, [establishment?.id]);
+  }, [establishment?.id, user?.tipo]);
 
   // ESCUTA EM TEMPO REAL: Equipe
   useEffect(() => {
     if (!establishment?.id) return;
 
     const q = query(
-      collection(db, "professionals"),
+      collection(db, user?.tipo === 'staff' ? "public_professionals" : "professionals"),
       where("establishment_id", "==", establishment.id)
     );
 
@@ -1029,7 +1004,7 @@ export default function AdminDashboard() {
     });
 
     return () => unsubscribe();
-  }, [establishment?.id]);
+  }, [establishment?.id, user?.tipo]);
 
   // ESCUTA EM TEMPO REAL: Notificações
   useEffect(() => {
@@ -1311,7 +1286,7 @@ export default function AdminDashboard() {
     }
   }
 
-  async function handleCompleteAppointment(id, paymentMethod = 'pix') {
+  async function handleCompleteAppointment(id, paymentMethod = 'pix', paymentStatus = 'paid') {
     try {
       setLoading(true);
       const appRef = doc(db, "appointments", id);
@@ -1320,12 +1295,12 @@ export default function AdminDashboard() {
 
       if (!appData) throw new Error("Agendamento não encontrado.");
 
-      await updateDoc(appRef, { status: APPOINTMENT_STATUS.COMPLETED });
-
-        // NOVO: Registra a transação financeira passando o ID da estética atual para garantir
-        try {
-          console.log("Financeiro: Registrando transação para agendamento concluído:", appData);
-          await recordAppointmentTransaction(appData, establishment.id, paymentMethod);
+      await finalizeAppointmentFinancially(
+        id,
+        establishment.id,
+        paymentMethod,
+        paymentStatus
+      );
           
           // Se a pessoa já estiver na aba finanças, atualiza os dados na hora
           if (view === 'financas') {
@@ -1334,10 +1309,6 @@ export default function AdminDashboard() {
               loadFinanceData();
             }, 1000);
           }
-        } catch (financeError) {
-        console.error("Erro ao registrar financeiro, mas o agendamento foi concluído:", financeError);
-      }
-
       // Notificação para o cliente
       if (appData?.user_id) {
         await createClientNotification(
@@ -1351,11 +1322,12 @@ export default function AdminDashboard() {
         );
       }
 
-      setIsAppDetailsModalOpen(false);
       showToast("Agendamento finalizado!");
+      return true;
     } catch (error) {
       console.error("Erro ao finalizar agendamento:", error);
-      showToast("Erro ao finalizar.", "error");
+      showToast("Não foi possível finalizar. O atendimento continua em aberto para evitar falha nas finanças.", "error");
+      return false;
     } finally {
       setLoading(false);
     }
@@ -1485,16 +1457,14 @@ export default function AdminDashboard() {
     if (!file || !professionalId) return;
     try {
       setProfessionalPhotoUploading(professionalId);
-      const filePath = `professionals/${professionalId}/photo-${Date.now()}`;
-      const url = await uploadToSupabase(file, 'bellizyuplo', filePath);
-      
-      await updateDoc(doc(db, 'professionals', professionalId), { foto: url });
-      
-      // Se for a própria dona alterando sua foto, também atualiza o profileInfo
       if (professionalId === 'owner') {
+        const url = await uploadToSupabase(file, { purpose: 'user-profile' });
         await updateDoc(doc(db, 'users', user.uid), { photoURL: url });
         await updateDoc(doc(db, 'establishments', establishment.id), { photoURL: url });
         setProfileInfo(prev => ({ ...prev, photoURL: url }));
+      } else {
+        const url = await uploadToSupabase(file, { purpose: 'professional-photo', professionalId });
+        await updateDoc(doc(db, 'professionals', professionalId), { foto: url });
       }
       
       showToast('Foto do profissional atualizada!');
@@ -1514,8 +1484,8 @@ export default function AdminDashboard() {
       showToast("As senhas não coincidem.", "error");
       return;
     }
-    if (passwordData.newPassword.length < 6) {
-      showToast("A senha deve ter no menos 6 caracteres.", "error");
+    if (passwordData.newPassword.length < 8) {
+      showToast("A senha deve ter pelo menos 8 caracteres.", "error");
       return;
     }
 
@@ -1583,9 +1553,15 @@ export default function AdminDashboard() {
         // Se o profissional tiver um auth_uid (conta vinculada), atualiza o nome na coleção users também
         const memberSnap = await getDoc(memberRef);
         if (memberSnap.exists() && memberSnap.data().auth_uid) {
-          await updateDoc(doc(db, "users", memberSnap.data().auth_uid), {
-            nome: newMember.nome
-          });
+          try {
+            await updateDoc(doc(db, "users", memberSnap.data().auth_uid), {
+              nome: newMember.nome
+            });
+          } catch (profileSyncError) {
+            // A comissão e os dados profissionais já foram salvos. Algumas contas
+            // antigas não permitem que a administradora altere o perfil de login.
+            console.warn("Profissional salvo; nome da conta de acesso não sincronizado:", profileSyncError);
+          }
         }
 
         showToast("Profissional atualizado com sucesso!");
@@ -1717,7 +1693,8 @@ export default function AdminDashboard() {
           logo_url: profileInfo.logo_url,
           photoURL: profileInfo.photoURL,
           instagram: profileInfo.instagram,
-          professionalName: profileInfo.professionalName
+          professionalName: profileInfo.professionalName,
+          location: profileInfo.location || { privacy: 'full' }
         };
 
         // Atualiza o documento do estabelecimento
@@ -1726,7 +1703,6 @@ export default function AdminDashboard() {
         // Atualiza o nome do usuário admin também
         await updateDoc(doc(db, 'users', user.uid), { 
           nome: profileInfo.nome,
-          endereco: profileInfo.endereco,
           telefone: profileInfo.telefone,
           photoURL: profileInfo.photoURL
         });
@@ -1762,15 +1738,6 @@ export default function AdminDashboard() {
   }
 
   // Cálculos de Overview
-  const activeAppointments = appointments.filter(a => a.status === 'ativo' || a.status === 'scheduled' || a.status === 'confirmado');
-  const dailyRevenue = activeAppointments.reduce((sum, a) => sum + (a.total_price || a.preco || 0), 0);
-  const totalServices = activeAppointments.length;
-
-  // Estatísticas Globais
-  const globalActiveApps = allAppointments.filter(a => a.status === 'ativo' || a.status === 'scheduled' || a.status === 'confirmado');
-  const totalGlobalApps = globalActiveApps.length;
-  const totalGlobalRevenue = globalActiveApps.reduce((sum, a) => sum + (a.total_price || a.preco || 0), 0);
-
   // Filtra profissionais ativos (Dona + Equipe)
   const allProfessionals = useMemo(() => {
     const owner = {
@@ -1783,7 +1750,7 @@ export default function AdminDashboard() {
   }, [profileInfo, team]);
 
   // Processamento da Lista de Clientes
-  const clientsList = useMemo(() => {
+  const allClientsList = useMemo(() => {
     const clientsMap = {};
     const estId = establishment?.id;
 
@@ -1852,12 +1819,63 @@ export default function AdminDashboard() {
         if (a.lastVisit) return -1;
         if (b.lastVisit) return 1;
         return a.nome.localeCompare(b.nome);
+      });
+  }, [allAppointments, manualClients, establishment]);
+
+  const clientsList = useMemo(
+    () => allClientsList.filter(c => c.nome.toLowerCase().includes(searchTerm.toLowerCase())),
+    [allClientsList, searchTerm]
+  );
+
+  const [clientRestrictions, setClientRestrictions] = useState({});
+  const [savingClientRestrictionId, setSavingClientRestrictionId] = useState('');
+
+  useEffect(() => {
+    if (!establishment?.id || user?.tipo !== 'admin') return;
+    getClientBookingRestrictions(establishment.id)
+      .then((items) => {
+        setClientRestrictions(Object.fromEntries(items.map((item) => [item.clientUserId, item])));
       })
-      .filter(c => c.nome.toLowerCase().includes(searchTerm.toLowerCase()));
-  }, [allAppointments, manualClients, searchTerm, establishment]);
+      .catch((error) => console.error('Erro ao carregar restrições de clientes:', error));
+  }, [establishment?.id, user?.tipo]);
+
+  const handleClientRestriction = async (client, action, durationDays, reason) => {
+    if (!client?.real_uid || !establishment?.id) {
+      showToast('Esta cliente não possui uma conta online vinculada.', 'error');
+      return;
+    }
+    try {
+      setSavingClientRestrictionId(client.real_uid);
+      const result = await setClientBookingRestriction({
+        establishmentId: establishment.id,
+        clientUserId: client.real_uid,
+        action,
+        durationDays,
+        reason,
+      });
+      setClientRestrictions((current) => {
+        const next = { ...current };
+        if (action === 'activate') delete next[client.real_uid];
+        else next[client.real_uid] = {
+          clientUserId: client.real_uid,
+          status: result.status,
+          suspendedUntil: action === 'suspend'
+            ? new Date(Date.now() + Number(durationDays || 7) * 24 * 60 * 60 * 1000).toISOString()
+            : null,
+        };
+        return next;
+      });
+      showToast(action === 'activate' ? 'Cliente reativada.' : action === 'block' ? 'Cliente bloqueada.' : 'Cliente suspensa.');
+    } catch (error) {
+      console.error('Erro ao alterar acesso da cliente:', error);
+      showToast(error?.message || 'Não foi possível alterar o acesso.', 'error');
+    } finally {
+      setSavingClientRestrictionId('');
+    }
+  };
 
   const currentSlug = establishment?.slug || tempSlug || 'agendar';
-  const publicLink = `${window.location.origin}/${currentSlug}`;
+  const publicLink = buildPublicUrl(currentSlug);
 
   const [isCopied, setIsCopied] = useState(false);
 
@@ -1876,8 +1894,7 @@ export default function AdminDashboard() {
     if (!file || !establishment?.id) return;
     try {
       setLogoUploading(true);
-      const filePath = `establishments/${establishment.id}/logo-${Date.now()}`;
-      const url = await uploadToSupabase(file, 'bellizyuplo', filePath);
+      const url = await uploadToSupabase(file, { purpose: 'establishment-logo' });
       await updateDoc(doc(db, 'establishments', establishment.id), { logo_url: url });
       setProfileInfo(prev => ({ ...prev, logo_url: url }));
       showToast('Logo atualizada!');
@@ -1886,36 +1903,6 @@ export default function AdminDashboard() {
       showToast('Erro no Supabase.', 'error');
     } finally {
       setLogoUploading(false);
-    }
-  };
-
-  const handleUploadPhoto = async (file) => {
-    if (!file || !user?.uid) return;
-    try {
-      setPhotoUploading(true);
-      const filePath = `users/${user.uid}/profile-${Date.now()}`;
-      const url = await uploadToSupabase(file, 'bellizyuplo', filePath);
-      
-      // Atualiza o documento do usuário
-      await updateDoc(doc(db, 'users', user.uid), { photoURL: url });
-      
-      // Se for um membro da equipe, também atualiza o documento dele na coleção 'professionals'
-      if (user.tipo === 'staff' && user.professional_id) {
-        await updateDoc(doc(db, 'professionals', user.professional_id), { foto: url });
-      }
-      
-      // Se for admin, também atualiza o documento do estabelecimento para o Mini Site
-      if (user.tipo === 'admin' && establishment?.id) {
-        await updateDoc(doc(db, 'establishments', establishment.id), { photoURL: url });
-      }
-      
-      setProfileInfo(prev => ({ ...prev, photoURL: url }));
-      showToast('Foto de perfil atualizada!');
-    } catch (error) {
-      console.error('Erro ao enviar foto:', error);
-      showToast('Erro no Supabase.', 'error');
-    } finally {
-      setPhotoUploading(false);
     }
   };
 
@@ -2168,34 +2155,21 @@ export default function AdminDashboard() {
     );
   }
 
-  // Componente de Bloqueio por Plano
-  const UpgradeRequired = ({ feature }) => (
-    <div className="flex flex-col items-center justify-center py-20 text-center space-y-6 animate-in fade-in zoom-in-95">
-      <div className="w-24 h-24 bg-pink-50 text-pink-600 rounded-[2.5rem] flex items-center justify-center shadow-xl shadow-pink-100">
-        <Lock size={48} />
-      </div>
-      <div className="space-y-2 max-w-md">
-        <h3 className="text-3xl font-black text-gray-900 tracking-tight uppercase">Recurso Premium</h3>
-        <p className="text-gray-500 font-medium">
-          O módulo de {feature} está disponível apenas nos planos <strong>Profissional</strong> e <strong>Premium VIP</strong>.
-        </p>
-      </div>
-      <button 
-        onClick={() => setView('planos_assinatura')}
-        className="bg-pink-600 text-white px-10 py-4 rounded-2xl font-black uppercase tracking-widest text-xs shadow-lg shadow-pink-100 hover:bg-pink-700 transition-all active:scale-95"
-      >
-        Ver Planos de Assinatura
-      </button>
-    </div>
-  );
-
   // Se o perfil estiver incompleto, exibe o OnboardingWizard
   if (isProfileIncomplete) {
-    return <OnboardingWizard establishment={establishment} />;
+    return (
+      <OnboardingWizard
+        establishment={establishment}
+        onClose={forceShowOnboarding ? () => {
+          setForceShowOnboarding(false);
+          setView('config');
+        } : null}
+      />
+    );
   }
 
   return (
-    <SubscriptionGuard establishment={establishment} setView={setView}>
+    <SubscriptionGuard establishment={establishment} setView={setView} user={user}>
       <div className="flex flex-col md:flex-row min-h-screen bg-gray-50/50">
         
         {/* Sidebar Desktop (Fixa) */}
@@ -2213,6 +2187,7 @@ export default function AdminDashboard() {
       {/* Navegação Mobile */}
       <MobileTopbar 
         onMenuClick={() => setIsMenuOpen(true)} 
+        menuOpen={isMenuOpen}
         title="Musa Agenda"
         onNotificationsClick={() => {
           setShowNotifications(!showNotifications);
@@ -2399,7 +2374,7 @@ export default function AdminDashboard() {
         </AnimatePresence>
 
         {/* Banner de Trial / Expiração REMOVIDO — poluía o painel. Mantém apenas aviso se TRIAL EXPIRAR. */}
-        {subscription.status === 'trial' && isTrialExpired && (
+        {user?.tipo === 'admin' && subscription.status === 'trial' && isTrialExpired && (
           <div className="mb-6 p-4 sm:p-5 rounded-3xl border-2 animate-in fade-in slide-in-from-top-4 duration-500 overflow-hidden bg-red-50 border-red-200 text-red-700 shadow-lg shadow-red-100/60">
             <div className="flex flex-col sm:flex-row sm:items-center gap-4">
               <div className="flex items-center gap-4 flex-1">
@@ -2436,18 +2411,26 @@ export default function AdminDashboard() {
         {view === 'overview' && (
           <>
             {/* L-02: Banner "faltam X ajustes" TROCADO por botão discreto "Termine seu cadastro". */}
-            {missingLaunchCount > 0 && (
+            {shouldShowSetupReminder && (
               <div className="mb-6 flex justify-end">
-                <button
-                  onClick={() => { setForceShowOnboarding(true); }}
-                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-2xl text-[11px] font-black uppercase tracking-widest transition-all active:scale-95 bg-white text-slate-600 border border-slate-200 hover:border-pink-200 hover:text-pink-700 hover:bg-pink-50/50 shadow-sm"
-                >
-                  <Sparkles size={14} className="text-pink-500" />
-                  Termine seu cadastro
-                  <span className="inline-flex items-center justify-center min-w-[22px] h-5 px-1.5 rounded-full bg-pink-100 text-pink-700 text-[10px] font-black">
-                    {missingLaunchCount}
-                  </span>
-                </button>
+                <div className="inline-flex items-center overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+                  <button
+                    onClick={() => { setForceShowOnboarding(true); }}
+                    className="inline-flex items-center gap-2 px-4 py-2.5 text-[11px] font-black uppercase tracking-widest text-slate-600 transition-all hover:bg-pink-50/50 hover:text-pink-700 active:scale-95"
+                  >
+                    <Sparkles size={14} className="text-pink-500" />
+                    Complete seu espaço
+                    <span className="normal-case tracking-normal text-slate-400">— faltam {missingLaunchCount} etapas</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={dismissSetupReminder}
+                    aria-label="Ocultar lembrete de configuração"
+                    className="self-stretch border-l border-slate-100 px-3 text-slate-300 transition-colors hover:bg-slate-50 hover:text-slate-600"
+                  >
+                    <X size={15} />
+                  </button>
+                </div>
               </div>
             )}
 
@@ -2573,6 +2556,7 @@ export default function AdminDashboard() {
           <ClientesSection
             user={user}
             clientsList={clientsList}
+            allClientsList={allClientsList}
             searchTerm={searchTerm}
             setSearchTerm={setSearchTerm}
             setIsClientModalOpen={setIsClientModalOpen}
@@ -2599,6 +2583,10 @@ export default function AdminDashboard() {
             setAnamnesisTemplates={setAnamnesisTemplates}
             setAnamnesisCustomerId={setAnamnesisCustomerId}
             setIsSelectingTemplate={setIsSelectingTemplate}
+            clientRestrictions={clientRestrictions}
+            savingClientRestrictionId={savingClientRestrictionId}
+            onClientRestriction={handleClientRestriction}
+            showToast={showToast}
           />
         )}
 
@@ -2631,6 +2619,8 @@ export default function AdminDashboard() {
             setShowWeeklyEditor={setShowWeeklyEditor}
             setShowIntervalEditor={setShowIntervalEditor}
             establishment={establishment}
+            userPlan={userPlan}
+            setView={setView}
             tempInterval={tempInterval}
             setTempInterval={setTempInterval}
             handleSaveInterval={handleSaveInterval}
@@ -2690,8 +2680,6 @@ export default function AdminDashboard() {
             setProfileInfo={setProfileInfo}
             handleUploadLogo={handleUploadLogo}
             logoUploading={logoUploading}
-            isPolicyOpen={isPolicyOpen}
-            setIsPolicyOpen={setIsPolicyOpen}
             establishment={establishment}
             handleUpdatePassword={handleUpdatePassword}
             passwordData={passwordData}
@@ -2704,6 +2692,8 @@ export default function AdminDashboard() {
             deleteDoc={deleteDoc}
             updateDoc={updateDoc}
             doc={doc}
+            onOpenOnboarding={() => setForceShowOnboarding(true)}
+            missingSetupCount={missingLaunchCount}
           />
         )}
       </main>
@@ -3492,7 +3482,7 @@ export default function AdminDashboard() {
                   <div className="flex flex-col gap-3">
                     <button
                       onClick={() => {
-                        const message = `Olá ${createdCredentials.nome}! Seu acesso profissional no Musa Agenda está pronto.\n\n🔗 Acesse: ${window.location.origin}/login\n📧 Login: ${createdCredentials.email}\n🔑 Senha: ${createdCredentials.password}\n\n⚠️ Por segurança, você deverá trocar esta senha no primeiro acesso.`;
+                        const message = `Olá ${createdCredentials.nome}! Seu acesso profissional no Musa Agenda está pronto.\n\n🔗 Acesse: ${buildPublicUrl('login')}\n📧 Login: ${createdCredentials.email}\n🔑 Senha: ${createdCredentials.password}\n\n⚠️ Por segurança, você deverá trocar esta senha no primeiro acesso.`;
                         window.open(`https://wa.me/?text=${encodeURIComponent(message)}`, '_blank');
                       }}
                       className="w-full py-4 bg-emerald-500 text-white rounded-2xl font-black uppercase tracking-widest text-[10px] shadow-lg shadow-emerald-100 hover:bg-emerald-600 transition-all flex items-center justify-center gap-2"

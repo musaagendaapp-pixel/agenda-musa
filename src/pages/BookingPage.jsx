@@ -1,6 +1,6 @@
 import { useEffect, useState, useMemo } from 'react';
 import { useNavigate, useParams, useLocation } from 'react-router-dom';
-import { ArrowLeft, Sparkles, LayoutGrid, Info, User, Check, ChevronRight } from 'lucide-react';
+import { ArrowLeft, Sparkles, LayoutGrid, User, Check } from 'lucide-react';
 import { getServices } from '../services/appointmentService';
 import { getEstablishmentBySlug } from '../services/establishmentService';
 import { db } from '../services/firebase';
@@ -51,7 +51,7 @@ export default function BookingPage() {
 
         // Busca a equipe do estabelecimento
         const teamQuery = query(
-          collection(db, "professionals"),
+          collection(db, "public_professionals"),
           where("establishment_id", "==", estData.id)
         );
         const teamSnap = await getDocs(teamQuery);
@@ -60,7 +60,7 @@ export default function BookingPage() {
         // Adiciona a "Dona" como opção também se não houver equipe ou como opção principal
         const owner = {
           id: 'owner',
-          nome: estData.nome || 'Profissional',
+          nome: estData.professionalName || estData.professional_name || estData.nome || estData.name || 'Profissional',
           cargo: 'Especialista Principal',
           foto: estData.photoURL || estData.logo_url || '',
           isOwner: true
@@ -191,6 +191,19 @@ export default function BookingPage() {
         >
           Voltar ao início
         </button>
+      </div>
+    );
+  }
+
+  if (establishment?.accepting_bookings === false || establishment?.booking_status === 'suspended') {
+    return (
+      <div className="flex min-h-[60vh] flex-col items-center justify-center px-6 py-20 text-center">
+        <div className="flex h-20 w-20 items-center justify-center rounded-[1.75rem] bg-amber-50 text-amber-600">
+          <Sparkles size={38} />
+        </div>
+        <h2 className="mt-6 text-2xl font-black text-slate-900">Agendamentos temporariamente indisponíveis</h2>
+        <p className="mt-3 max-w-md font-medium leading-relaxed text-slate-500">Este estabelecimento não está recebendo novos agendamentos online no momento.</p>
+        <button onClick={() => navigate(`/${slug}`)} className="mt-7 rounded-2xl bg-slate-950 px-6 py-4 text-sm font-black text-white hover:bg-slate-800">Voltar ao minisite</button>
       </div>
     );
   }

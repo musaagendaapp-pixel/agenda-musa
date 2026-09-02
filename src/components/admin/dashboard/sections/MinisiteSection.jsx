@@ -4,7 +4,6 @@ import { Smartphone, Store, ChevronRight, Sparkles, Pencil, Lock } from 'lucide-
 import MiniSiteRenderer from '../../../client/minisite/MiniSiteRenderer';
 
 const MinisiteSection = ({
-  showMobilePreview,
   setShowMobilePreview,
   openSection,
   setOpenSection,

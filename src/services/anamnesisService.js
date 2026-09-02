@@ -8,9 +8,7 @@ import {
   updateDoc, 
   doc, 
   deleteDoc, 
-  orderBy,
-  Timestamp,
-  getDoc
+  Timestamp
 } from 'firebase/firestore';
 
 /**
@@ -61,7 +59,9 @@ export const anamnesisService = {
         console.log('[regra 3] name length:', namePreview.length, ' (precisa ser 2-120) →', (namePreview.length >= 2 && namePreview.length <= 120) ? '✅' : '❌');
         console.log('[regra 4] hasRateLimit() → depende de users/{uid} doc existir (você como admin deve ter!)');
         console.groupEnd();
-      } catch (eDiag) {}
+      } catch (eDiag) {
+        // Diagnóstico opcional: a gravação segue normalmente.
+      }
 
       // Remove o ID do corpo do documento para não duplicar ou salvar como null
       const { id, ...data } = templateData;
@@ -156,18 +156,24 @@ export const anamnesisService = {
     }
   },
 
-  async getResponseByAppointment(appointmentId, templateId = null) {
+  async getResponseByAppointment(establishmentId, appointmentId, customerId, templateId = null) {
     try {
+      if (!establishmentId || !appointmentId || !customerId) return null;
+
       let q;
       if (templateId) {
         q = query(
           collection(db, 'anamnesis_responses'),
+          where('establishment_id', '==', establishmentId),
+          where('customer_id', '==', customerId),
           where('appointment_id', '==', appointmentId),
           where('template_id', '==', templateId)
         );
       } else {
         q = query(
           collection(db, 'anamnesis_responses'),
+          where('establishment_id', '==', establishmentId),
+          where('customer_id', '==', customerId),
           where('appointment_id', '==', appointmentId)
         );
       }

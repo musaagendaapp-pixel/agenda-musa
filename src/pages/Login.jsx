@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import { useAuth } from '../contexts/AuthContext';
 import { useNavigate } from 'react-router-dom';
-import { Chrome, Mail, Lock, User, ArrowLeft, Sparkles, Store, MapPin, Phone } from 'lucide-react';
+import { Chrome, Mail, Lock, User, ArrowLeft, Sparkles, Store, Phone, Eye, EyeOff, Check } from 'lucide-react';
 import { maskPhone, validatePhone } from '../utils/formatters';
 import { LgpdFooterLinks } from '../components/LgpdConsent';
 
@@ -27,7 +27,7 @@ function LoginFooter() {
 }
 
 export default function Login() {
-  const { user, loginWithGoogle, signInWithEmail, signUpWithEmail, resetPassword, changePassword } = useAuth();
+  const { user, loginWithGoogle, signInWithEmail, signUpWithEmail, resetPassword, changePassword, googleAuthError } = useAuth();
   const navigate = useNavigate();
   const [view, setView] = useState('selection'); // 'selection', 'auth'
   const [mode, setMode] = useState('login'); // 'login', 'register', 'forgot', 'change_password'
@@ -36,11 +36,38 @@ export default function Login() {
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [nome, setNome] = useState('');
-  const [endereco, setEndereco] = useState('');
   const [telefone, setTelefone] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [acceptedTerms, setAcceptedTerms] = useState(false);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    if (!googleAuthError) return;
+
+    const messages = {
+      'auth/unauthorized-domain': 'Este domínio ainda não está autorizado no Google. Nossa equipe precisa liberar o endereço no Firebase.',
+      'auth/operation-not-allowed': 'O acesso com Google ainda não está ativado no Firebase.',
+      'auth/network-request-failed': 'Não foi possível falar com o Google. Verifique sua internet e tente novamente.',
+      'auth/account-exists-with-different-credential': 'Este e-mail já possui uma conta criada com senha. Entre usando e-mail e senha.',
+      'auth/user-disabled': 'Esta conta está desativada. Entre em contato com o suporte.',
+    };
+    const lastRole = sessionStorage.getItem('musa_google_last_role');
+    if (lastRole === 'admin' || lastRole === 'cliente') setRole(lastRole);
+    setView('auth');
+    setError(messages[googleAuthError] || 'Não foi possível concluir o acesso com Google. Tente novamente.');
+    setLoading(false);
+    sessionStorage.removeItem('musa_google_last_role');
+  }, [googleAuthError]);
+
+  const changeMode = (nextMode) => {
+    setMode(nextMode);
+    setError('');
+    setMessage('');
+    setPassword('');
+    setConfirmPassword('');
+  };
 
   // Redirecionamento automático se o usuário já estiver logado
   useEffect(() => {
@@ -80,15 +107,31 @@ export default function Login() {
 
     try {
       if (mode === 'login') {
-        const loggedUser = await signInWithEmail(cleanEmail, password, role);
-        console.log("Login realizado com sucesso:", loggedUser.uid);
+        await signInWithEmail(cleanEmail, password, role);
       } else if (mode === 'register') {
+        if (password.length < 8) {
+          setError('A senha deve ter pelo menos 8 caracteres.');
+          setLoading(false);
+          return;
+        }
+        if (password !== confirmPassword) {
+          setError('As senhas não coincidem.');
+          setLoading(false);
+          return;
+        }
+        if (!acceptedTerms) {
+          setError('Confirme que você leu e aceita os Termos de Uso e a Política de Privacidade.');
+          setLoading(false);
+          return;
+        }
         if (!validatePhone(telefone)) {
           setError('Por favor, insira um WhatsApp válido com DDD.');
           setLoading(false);
           return;
         }
-        const extraData = role === 'admin' ? { telefone, nomeEstetica: nome } : { telefone };
+        // No cadastro administrativo, `nome` é o nome da proprietária.
+        // Os dados públicos da estética são preenchidos na etapa seguinte.
+        const extraData = { telefone };
         const newUser = await signUpWithEmail(cleanEmail, password, nome, role, extraData);
         console.log("Cadastro realizado com sucesso:", newUser.uid);
       } else if (mode === 'forgot') {
@@ -100,8 +143,8 @@ export default function Login() {
           setLoading(false);
           return;
         }
-        if (password.length < 6) {
-          setError('A nova senha deve ter pelo menos 6 caracteres.');
+        if (password.length < 8) {
+          setError('A nova senha deve ter pelo menos 8 caracteres.');
           setLoading(false);
           return;
         }
@@ -122,7 +165,7 @@ export default function Login() {
       else if (err.code === 'auth/user-not-found') setError('Usuário não encontrado. Verifique o e-mail ou cadastre-se.');
       else if (err.code === 'auth/wrong-password') setError('Senha incorreta.');
       else if (err.code === 'auth/invalid-credential') setError('E-mail ou senha incorretos.');
-      else if (err.code === 'auth/weak-password') setError('A senha deve ter pelo menos 6 caracteres.');
+      else if (err.code === 'auth/weak-password') setError('A senha deve ter pelo menos 8 caracteres.');
       else if (err.code === 'auth/too-many-requests') setError('Muitas tentativas. Tente novamente mais tarde.');
       else setError('Ocorreu um erro ao acessar. Verifique seus dados e tente novamente.');
     } finally {
@@ -132,11 +175,20 @@ export default function Login() {
 
   const handleGoogleLogin = async () => {
     try {
+      setError('');
       setLoading(true);
       await loginWithGoogle(role);
     } catch (err) {
       console.error("Erro no login Google:", err);
-      setError('Erro ao entrar com Google.');
+      const messages = {
+        'auth/popup-blocked': 'O navegador bloqueou a janela do Google. Permita pop-ups para o Musa e tente novamente.',
+        'auth/popup-closed-by-user': 'A janela do Google foi fechada antes de concluir o acesso.',
+        'auth/cancelled-popup-request': 'Já existe uma janela do Google aberta. Conclua ou feche essa janela e tente novamente.',
+        'auth/popup-timeout': 'A janela do Google demorou para responder. Feche-a e tente novamente.',
+        'auth/network-request-failed': 'Não foi possível falar com o Google. Verifique sua internet e tente novamente.',
+        'auth/unauthorized-domain': 'O domínio do Musa ainda não foi reconhecido pelo Google. Aguarde alguns minutos e tente novamente.',
+      };
+      setError(messages[err?.code] || 'Não foi possível entrar com Google. Tente novamente.');
     } finally {
       setLoading(false);
     }
@@ -210,13 +262,13 @@ export default function Login() {
 
         <h1 className="text-2xl font-bold text-gray-800 mb-2 text-center">
           {mode === 'login' && (role === 'admin' ? 'Acesso Administrativo' : 'Bem-vinda(o)!')}
-          {mode === 'register' && (role === 'admin' ? 'Crie seu Espaço' : 'Crie sua conta')}
+          {mode === 'register' && (role === 'admin' ? 'Crie sua conta' : 'Crie sua conta')}
           {mode === 'forgot' && 'Recuperar senha'}
           {mode === 'change_password' && 'Troca de Senha'}
         </h1>
         <p className="text-gray-500 mb-8 text-center">
           {mode === 'login' && (role === 'admin' ? 'Gerencie sua agenda de qualquer lugar.' : 'Agende sua sessão de forma rápida.')}
-          {mode === 'register' && (role === 'admin' ? 'Comece a profissionalizar sua estética hoje.' : 'Comece sua jornada de autocuidado.')}
+          {mode === 'register' && (role === 'admin' ? 'Primeiro, conte um pouco sobre você.' : 'Comece sua jornada de autocuidado.')}
           {mode === 'change_password' && 'Por segurança, você deve definir uma nova senha no seu primeiro acesso.'}
         </p>
 
@@ -249,7 +301,7 @@ export default function Login() {
               <User className="absolute left-4 top-3.5 text-gray-400" size={20} />
               <input
                 type="text"
-                placeholder={role === 'admin' ? "Nome da Estética" : "Seu nome completo"}
+                placeholder="Seu nome completo"
                 required
                 className="w-full pl-12 pr-4 py-3 rounded-2xl border-2 border-gray-100 outline-none focus:border-pink-300 transition-all font-bold text-gray-700"
                 value={nome}
@@ -263,7 +315,7 @@ export default function Login() {
               <Phone className="absolute left-4 top-3.5 text-gray-400" size={20} />
               <input
                 type="tel"
-                placeholder={role === 'admin' ? 'WhatsApp da Estética' : 'Seu WhatsApp'}
+                placeholder={role === 'admin' ? 'Seu WhatsApp pessoal' : 'Seu WhatsApp'}
                 required
                 className="w-full pl-12 pr-4 py-3 rounded-2xl border-2 border-gray-100 outline-none focus:border-pink-300 transition-all font-bold text-gray-700"
                 value={telefone}
@@ -290,14 +342,57 @@ export default function Login() {
             <div className="relative">
               <Lock className="absolute left-4 top-3.5 text-gray-400" size={20} />
               <input
-                type="password"
+                type={showPassword ? 'text' : 'password'}
                 placeholder={mode === 'change_password' ? "Nova Senha" : "Senha"}
                 required
-                className="w-full pl-12 pr-4 py-3 rounded-2xl border-2 border-gray-100 outline-none focus:border-pink-300 transition-all font-bold text-gray-700"
+                minLength={mode === 'login' ? 6 : 8}
+                className="w-full pl-12 pr-12 py-3 rounded-2xl border-2 border-gray-100 outline-none focus:border-pink-300 transition-all font-bold text-gray-700"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
               />
+              <button
+                type="button"
+                onClick={() => setShowPassword(value => !value)}
+                className="absolute right-4 top-3.5 text-gray-400 hover:text-pink-600"
+                aria-label={showPassword ? 'Ocultar senha' : 'Mostrar senha'}
+              >
+                {showPassword ? <EyeOff size={20} /> : <Eye size={20} />}
+              </button>
             </div>
+          )}
+
+          {mode === 'register' && (
+            <>
+              <div className="relative">
+                <Lock className="absolute left-4 top-3.5 text-gray-400" size={20} />
+                <input
+                  type={showPassword ? 'text' : 'password'}
+                  placeholder="Confirme sua senha"
+                  required
+                  minLength={8}
+                  className="w-full pl-12 pr-4 py-3 rounded-2xl border-2 border-gray-100 outline-none focus:border-pink-300 transition-all font-bold text-gray-700"
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                />
+              </div>
+              <p className="-mt-2 px-2 text-[11px] font-medium text-gray-400">
+                Use pelo menos 8 caracteres.
+              </p>
+              <label className="flex cursor-pointer items-start gap-3 rounded-2xl bg-pink-50/60 p-3 text-left">
+                <input
+                  type="checkbox"
+                  checked={acceptedTerms}
+                  onChange={(e) => setAcceptedTerms(e.target.checked)}
+                  className="peer sr-only"
+                />
+                <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-md border-2 border-pink-200 bg-white text-white peer-checked:border-pink-600 peer-checked:bg-pink-600">
+                  {acceptedTerms && <Check size={14} strokeWidth={3} />}
+                </span>
+                <span className="text-[11px] font-medium leading-relaxed text-gray-500">
+                  Li e aceito os Termos de Uso e a Política de Privacidade do Musa Agenda.
+                </span>
+              </label>
+            </>
           )}
 
           {mode === 'change_password' && (
@@ -307,6 +402,7 @@ export default function Login() {
                 type="password"
                 placeholder="Confirme a Nova Senha"
                 required
+                minLength={8}
                 className="w-full pl-12 pr-4 py-3 rounded-2xl border-2 border-gray-100 outline-none focus:border-pink-300 transition-all font-bold text-gray-700"
                 value={confirmPassword}
                 onChange={(e) => setConfirmPassword(e.target.value)}
@@ -321,7 +417,7 @@ export default function Login() {
           >
             {loading ? 'Processando...' : (
               mode === 'login' ? 'Entrar' : 
-              mode === 'register' ? 'Criar Conta' : 
+              mode === 'register' ? (role === 'admin' ? 'Criar conta e continuar' : 'Criar Conta') :
               mode === 'forgot' ? 'Enviar Link' : 'Definir Nova Senha'
             )}
           </button>
@@ -330,13 +426,13 @@ export default function Login() {
         {mode === 'login' && (
           <div className="mt-4 text-center space-y-2">
             <button 
-              onClick={() => setMode('forgot')}
+              onClick={() => changeMode('forgot')}
               className="text-sm text-pink-600 font-medium hover:underline block w-full"
             >
               Esqueceu a senha?
             </button>
             <button 
-              onClick={() => setMode('register')}
+              onClick={() => changeMode('register')}
               className="text-sm text-gray-500 font-medium hover:underline block w-full"
             >
               Não tem uma conta? <span className="text-pink-600 font-bold">Cadastre-se</span>
@@ -347,7 +443,7 @@ export default function Login() {
         {mode === 'register' && (
           <div className="mt-4 text-center">
             <button 
-              onClick={() => setMode('login')}
+              onClick={() => changeMode('login')}
               className="text-sm text-gray-500 font-medium hover:underline"
             >
               Já tem uma conta? <span className="text-pink-600 font-bold">Entre aqui</span>
@@ -358,7 +454,7 @@ export default function Login() {
         {mode === 'forgot' && (
           <div className="mt-4 text-center">
             <button 
-              onClick={() => setMode('login')}
+              onClick={() => changeMode('login')}
               className="text-sm text-pink-600 font-medium hover:underline"
             >
               Voltar para o login
@@ -390,27 +486,6 @@ export default function Login() {
           )}
         </button>
 
-        <div className="mt-8 text-center">
-          {mode === 'login' ? (
-            <p className="text-sm text-gray-500">
-              Não tem uma conta?{' '}
-              <button 
-                onClick={() => setMode('register')}
-                className="text-pink-600 font-bold hover:underline"
-              >
-                Cadastre-se
-              </button>
-            </p>
-          ) : (
-            <button 
-              onClick={() => setMode('login')}
-              className="flex items-center justify-center gap-2 text-sm text-pink-600 font-bold hover:underline mx-auto"
-            >
-              <ArrowLeft size={16} />
-              Voltar para o login
-            </button>
-          )}
-        </div>
       </div>
       <LoginFooter />
     </div>

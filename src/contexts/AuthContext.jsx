@@ -9,6 +9,7 @@ import {
 } from '../services/firebase';
 import {
   signInWithPopup,
+  getRedirectResult,
   signOut,
   onAuthStateChanged,
   createUserWithEmailAndPassword,
@@ -22,7 +23,8 @@ import {
 import { doc, getDoc, setDoc, collection, addDoc, Timestamp, onSnapshot, updateDoc, query, where, getDocs, limit } from 'firebase/firestore';
 import { buildEstablishmentPayload, normalizeEstablishmentData, generateUniqueSlug } from '../services/establishmentService';
 import { completeProfessionalFirstAccess } from '../services/teamService';
-import { AlertTriangle, Download, Copy, CheckCircle2 } from 'lucide-react';
+import { AlertTriangle, Copy, CheckCircle2 } from 'lucide-react';
+import { debugConsole as console } from '../utils/debugConsole';
 
 const AuthContext = createContext();
 
@@ -137,6 +139,7 @@ export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
   const [establishment, setEstablishment] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [googleAuthError, setGoogleAuthError] = useState(null);
   /** Evita race entre onAuthStateChanged e loginWithGoogle/signUp durante criação do perfil */
   const profileBootstrapRef = useRef(null);
 
@@ -175,7 +178,7 @@ export function AuthProvider({ children }) {
 
       // 🔬 Diagnóstico diferencial changedKeysOnlyAllowed vs allowedEstablishmentKeys()
       try {
-        const EST_WHITELIST = ['name','nome','slug','telefone','phone','owner_id','endereco','address','descricao','description','photoURL','logo_url','banner_url','instagram','horario_funcionamento','politica_cancelamento','createdAt','profile_completed','setup_steps','settings','business_settings','minisite_settings','horario_inicio','horario_fim','dias_trabalho','professionalName','especialidades','aceita_cartao','aceita_pix','outras_formas_pagamento','tem_estacionamento','tem_wifi','publico_alvo','ambiente','plan','subscription','last_write_ts'];
+        const EST_WHITELIST = ['name','nome','slug','telefone','phone','owner_id','endereco','address','location','descricao','description','photoURL','logo_url','banner_url','instagram','horario_funcionamento','politica_cancelamento','createdAt','profile_completed','setup_steps','settings','business_settings','minisite_settings','horario_inicio','horario_fim','dias_trabalho','professionalName','especialidades','aceita_cartao','aceita_pix','outras_formas_pagamento','tem_estacionamento','tem_wifi','publico_alvo','ambiente','plan','subscription','last_write_ts'];
         const allKeys = Object.keys(payloadFull);
         const badKeys = allKeys.filter(k => !EST_WHITELIST.includes(k));
         console.groupCollapsed('🔬 DIAGNÓSTICO ESTABLISHMENT RULES allowedEstablishmentKeys:');
@@ -265,22 +268,21 @@ export function AuthProvider({ children }) {
    *   3. Cria estabelecimento se admin (usuário já existe como dono)
    *   4. ATUALIZA users/{uid} com papel final, establishment_id e professional_id
    */
-  const USER_WHITELIST_HARD = [
-    'uid','nome','email','tipo','estabelecimento_ids','establishment_id',
-    'avatar_url','fcm_tokens','fcmTokens','pushEnabled',
-    'createdAt','last_write_ts','telefone','owner_email',
-    'requirePasswordChange','aceitou_lgpd_em','aceitou_lgpd_version',
-    'professional_id','saved_establishments','last_establishment_slug',
-    'photoURL','updatedAt'
-  ];
-
-  const diagnoseUserWhitelist = (payload) => {
+  const diagnoseUserWhitelist = useCallback((payload) => {
+    const USER_WHITELIST_HARD = [
+      'uid','nome','email','tipo','estabelecimento_ids','establishment_id',
+      'avatar_url','fcm_tokens','fcmTokens','pushEnabled',
+      'createdAt','last_write_ts','telefone','owner_email',
+      'requirePasswordChange','aceitou_lgpd_em','aceitou_lgpd_version',
+      'professional_id','saved_establishments','last_establishment_slug',
+      'photoURL','updatedAt','notification_preferences'
+    ];
     const sentKeys = Object.keys(payload);
     const bad = sentKeys.filter(k => !USER_WHITELIST_HARD.includes(k));
     const missingMandatory = ['uid','nome','email','tipo','createdAt','last_write_ts']
       .filter(mk => !(mk in payload));
     return { sentKeys, bad, missingMandatory, ok: bad.length === 0 };
-  };
+  }, []);
 
   const bootstrapNewUserProfile = useCallback(async (firebaseUser, role = 'cliente', options = {}) => {
     console.group('%c🚀 [bootstrapNewUserProfile] INICIADO',
@@ -301,13 +303,16 @@ export function AuthProvider({ children }) {
     let establishmentId = null;
     let professionalId = null;
 
-    console.log('%cPASSO 1A/4: setDoc(users) MÍNIMO (3 campos)',
+    console.log('%cPASSO 1A/4: setDoc(users) MÍNIMO',
       'color:#0ea5e9;font-weight:bold');
     try {
       const minimalPayload = {
+        uid: firebaseUser.uid,
         nome: displayName || 'sem-nome',
         email,
         tipo: role,
+        establishment_id: null,
+        professional_id: null,
       };
       console.log('   → payload mínimo:', JSON.stringify(minimalPayload));
       console.log('   → auth.uid === doc.id?', firebaseUser.uid === userRef.id,
@@ -371,7 +376,7 @@ export function AuthProvider({ children }) {
           'createdAt','last_write_ts','telefone','owner_email',
           'requirePasswordChange','aceitou_lgpd_em','aceitou_lgpd_version',
           'professional_id','saved_establishments','last_establishment_slug',
-          'photoURL','updatedAt'
+          'photoURL','updatedAt','notification_preferences'
         ];
         const onlyAllowedKeys_fail = mergedKeys.filter(k => !RULES_WHITELIST_HARD.includes(k));
         const changedKeysOnlyAllowed_fail = Object.keys(restPayload).filter(k => !RULES_WHITELIST_HARD.includes(k));
@@ -498,8 +503,13 @@ export function AuthProvider({ children }) {
         'color:#0ea5e9;font-weight:bold');
       try {
         establishmentId = await createAdminEstablishment(firebaseUser.uid, {
-          nome: options.nomeEstetica || displayName,
-          telefone: options.telefone || '',
+          // Nome da proprietária e nome do negócio são dados diferentes.
+          // Contas novas completam os dados públicos no onboarding.
+          // O Firestore exige um nome técnico na criação do documento.
+          // `setup_steps.info_basica` continua falso, então este valor nunca
+          // substitui o nome comercial informado pela dona no onboarding.
+          nome: options.nomeEstetica || 'Minha Estética',
+          telefone: '',
           endereco: options.endereco || '',
           photoURL: firebaseUser.photoURL || '',
           slugBase: options.nomeEstetica
@@ -549,7 +559,7 @@ export function AuthProvider({ children }) {
       console.groupEnd();
       throw err4;
     }
-  }, [checkProfessionalInvite, createAdminEstablishment]);
+  }, [checkProfessionalInvite, createAdminEstablishment, diagnoseUserWhitelist]);
 
   const upgradeClienteToAdmin = useCallback(async (firebaseUser, existingData) => {
     const userRef = doc(db, 'users', firebaseUser.uid);
@@ -568,65 +578,52 @@ export function AuthProvider({ children }) {
     return { uid: firebaseUser.uid, ...existingData, ...updateData };
   }, [createAdminEstablishment]);
 
-  const recoverAdminEstablishmentMissing = useCallback(async (uid, nomeFallback, emailFallback) => {
+  const recoverAdminEstablishmentMissing = useCallback(async (uid, nomeFallback) => {
     console.group('%c🔧 [RECOVERY ENGINE] Iniciando recuperação (admin sem establishment_id)',
       'background:#7c3aed;color:white;padding:4px 12px;border-radius:8px;font-weight:bold');
     console.log('uid alvo:', uid);
     try {
-      console.log('🔍 PASSO R1: query establishments onde owner_id == uid...');
-      const q = query(collection(db, 'establishments'), where('owner_id', '==', uid), limit(5));
-      const snap = await getDocs(q);
-      console.log('📄 Resultado da query: documentos encontrados =', snap.size);
-      if (!snap.empty) {
-        const matches = [];
-        snap.forEach(s => matches.push({ id: s.id, ...s.data() }));
-        console.log('✅ Estabelecimentos ÓRFÃOS encontrados! (owner_id aponta para esse uid mas user doc não tem establishment_id) → matches:', matches.map(m => ({ id: m.id, nome: m.nome || m.name })));
-        const escolhido = matches[0];
-        console.log('🔗 PASSO R2: Atualizando users/{uid} com establishment_id =', escolhido.id, 'e tipo=admin');
-        const userRef = doc(db, 'users', uid);
-        const updatePayload = {
-          establishment_id: escolhido.id,
-          tipo: 'admin',
-          last_write_ts: Timestamp.now(),
-        };
-        const whitelist = diagnoseUserWhitelist({ uid:'x', nome:'x', email:'x@x.com', tipo:'x', ...updatePayload });
-        console.log('   → whitelist check (update recovery):', whitelist);
-        await updateDoc(userRef, updatePayload);
-        console.log('%c✅ RECOVERY ENGINE SUCESSO: estabelecimento órfão foi vinculado automaticamente ao usuário!',
-          'color:#10b981;font-weight:bold');
-        console.log('Agora o useEffect establishment vai carregar o establishment novo...');
-        console.groupEnd();
-        return { ok: true, method: 'vinculado_orfao', establishment_id: escolhido.id, establishment: escolhido };
+      console.log('🔍 PASSO R1: buscando estabelecimento da própria conta...');
+      const ownEstablishments = await getDocs(query(
+        collection(db, 'establishments'),
+        where('owner_id', '==', uid),
+        limit(1)
+      ));
+
+      let establishmentId;
+      let method;
+      if (!ownEstablishments.empty) {
+        establishmentId = ownEstablishments.docs[0].id;
+        method = 'vinculado_existente';
+      } else {
+        console.warn('⚠️ Nenhum estabelecimento próprio encontrado. Vamos criar o primeiro agora.');
+        establishmentId = await createAdminEstablishment(uid, {
+          nome: nomeFallback || 'Minha Estética',
+          telefone: '',
+          endereco: '',
+          slugBase: `estetica-${uid.slice(0, 6)}`,
+        });
+        method = 'criado_novo';
       }
 
-      console.warn('⚠️ Nenhum estabelecimento órfão encontrado com owner_id. Vamos CRIAR UM NOVO establishment do zero!');
-      console.log('🏗 PASSO R3: createAdminEstablishment com nome fallback =', nomeFallback || emailFallback);
-      const newEstId = await createAdminEstablishment(uid, {
-        nome: nomeFallback || 'Minha Estética',
-        telefone: '',
-        endereco: '',
-        slugBase: `estetica-${uid.slice(0, 6)}`,
-      });
-      console.log('🆕 Estabelecimento CRIADO:', newEstId);
-      const userRef2 = doc(db, 'users', uid);
-      const updatePayload2 = {
-        establishment_id: newEstId,
+      await updateDoc(doc(db, 'users', uid), {
+        establishment_id: establishmentId,
         tipo: 'admin',
         last_write_ts: Timestamp.now(),
-      };
-      await updateDoc(userRef2, updatePayload2);
-      console.log('%c✅ RECOVERY ENGINE SUCESSO: novo estabelecimento criado e vinculado!',
+      });
+      setUser(current => current ? { ...current, establishment_id: establishmentId, tipo: 'admin' } : current);
+      console.log('%c✅ RECOVERY ENGINE SUCESSO: estabelecimento vinculado!',
         'color:#10b981;font-weight:bold');
       console.groupEnd();
-      return { ok: true, method: 'criado_novo', establishment_id: newEstId };
-    } catch (e) {
+      return { ok: true, method, establishment_id: establishmentId };
+    } catch (error) {
       console.group('%c❌ RECOVERY ENGINE FALHOU:',
-        'background:#7f1d1d;color:white;padding:3px 8px;border-radius:5px;font-weight:bold');
-      console.error(e);
-      console.error('Código:', e?.code);
+        'background:#7f1d1d;color:white;padding:3px 8px;border-radius:5px');
+      console.error(error);
+      console.error('Código:', error?.code);
       console.groupEnd();
       console.groupEnd();
-      return { ok: false, error: e, code: e?.code };
+      return { ok: false, error, code: error?.code };
     }
   }, [createAdminEstablishment]);
 
@@ -666,7 +663,7 @@ export function AuthProvider({ children }) {
       setEstablishment(null);
       console.log('⏰ Agendando RECOVERY ENGINE em 1.2s para auto-recuperar (evita múltiplas chamadas)...');
       recoveryTimer = setTimeout(async () => {
-        await recoverAdminEstablishmentMissing(user.uid, user.nome || (user.displayName) || 'Minha Estética', user.email);
+        await recoverAdminEstablishmentMissing(user.uid, user.nome || (user.displayName) || 'Minha Estética');
       }, 1200);
     } else {
       console.log('ℹ️ Sem establishment_id → limpando establishment (usuário cliente).');
@@ -678,10 +675,10 @@ export function AuthProvider({ children }) {
       unsubscribeEst();
       if (recoveryTimer) clearTimeout(recoveryTimer);
     };
-  }, [user?.establishment_id, user?.tipo, user?.uid, recoverAdminEstablishmentMissing]);
+  }, [user, user?.establishment_id, user?.tipo, user?.uid, recoverAdminEstablishmentMissing]);
 
-  const loginWithGoogle = useCallback(async (role = 'cliente') => {
-    console.group('%c🔐 [loginWithGoogle] INICIADO (role=%s)',
+  const completeGoogleLogin = useCallback(async (firebaseUser, role = 'cliente') => {
+    console.group('%c🔐 [completeGoogleLogin] INICIADO (role=%s)',
       'background:#7c3aed;color:white;padding:4px 14px;border-radius:6px;font-weight:bold',
       role);
     console.log('⏰ Criando Deferred Promise ANTES do signIn...');
@@ -693,11 +690,10 @@ export function AuthProvider({ children }) {
     });
     profileBootstrapRef.current = bootstrapDeferred;
     console.log('✅ Deferred Promise salvo em profileBootstrapRef.current (antes do signIn!)');
-    console.log('⏰ Chamando signInWithPopup() AGORA...');
 
     try {
-      const result = await signInWithPopup(auth, googleProvider);
-      console.log('✅ signInWithPopup retornou:', { uid: result.user.uid, email: result.user.email });
+      const result = { user: firebaseUser };
+      console.log('✅ Retorno do Google recebido:', { uid: result.user.uid, email: result.user.email });
       const userRef = doc(db, 'users', result.user.uid);
       let userSnap;
 
@@ -709,8 +705,14 @@ export function AuthProvider({ children }) {
         userSnap = { exists: () => false };
       }
 
-      if (!userSnap.exists()) {
-        console.log('🚨 Usuário NOVO: rodando bootstrapNewUserProfile...');
+      const existingData = userSnap.exists() ? userSnap.data() : null;
+      const profileWasInterrupted = userSnap.exists()
+        && (!(existingData?.createdAt instanceof Timestamp) || !('last_write_ts' in existingData));
+
+      if (!userSnap.exists() || profileWasInterrupted) {
+        console.log(profileWasInterrupted
+          ? '🔄 Perfil incompleto detectado: retomando bootstrapNewUserProfile...'
+          : '🚨 Usuário NOVO: rodando bootstrapNewUserProfile...');
         try {
           const finalUser = await bootstrapNewUserProfile(result.user, role);
           console.log('✅ bootstrapNewUserProfile finalizado, resolvendo Deferred Promise');
@@ -750,11 +752,60 @@ export function AuthProvider({ children }) {
     } catch (error) {
       if (rejectBootstrap) rejectBootstrap(error);
       profileBootstrapRef.current = null;
-      console.error('❌ [loginWithGoogle] ERRO GERAL:', error);
+      console.error('❌ [completeGoogleLogin] ERRO GERAL:', error);
       console.groupEnd();
       throw error;
     }
   }, [bootstrapNewUserProfile, upgradeClienteToAdmin]);
+
+  const loginWithGoogle = useCallback(async (role = 'cliente') => {
+    setGoogleAuthError(null);
+    const timeoutError = new Error('A janela do Google demorou demais para responder.');
+    timeoutError.code = 'auth/popup-timeout';
+    let timer;
+
+    try {
+      const result = await Promise.race([
+        signInWithPopup(auth, googleProvider),
+        new Promise((_, reject) => {
+          timer = setTimeout(() => reject(timeoutError), 60000);
+        }),
+      ]);
+      return await completeGoogleLogin(result.user, role);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }, [completeGoogleLogin]);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    const finishRedirectLogin = async () => {
+      try {
+        const result = await getRedirectResult(auth);
+        if (!result || cancelled) return;
+
+        const savedRole = sessionStorage.getItem('musa_google_auth_role') || 'cliente';
+        await completeGoogleLogin(result.user, savedRole);
+        setGoogleAuthError(null);
+        sessionStorage.removeItem('musa_google_auth_error');
+      } catch (error) {
+        console.error('Erro no retorno do Google:', error);
+        setGoogleAuthError(error?.code || 'auth/unknown');
+        sessionStorage.setItem(
+          'musa_google_last_role',
+          sessionStorage.getItem('musa_google_auth_role') || 'cliente'
+        );
+        sessionStorage.setItem('musa_google_auth_error', error?.code || 'auth/unknown');
+      } finally {
+        sessionStorage.removeItem('musa_google_auth_pending');
+        sessionStorage.removeItem('musa_google_auth_role');
+      }
+    };
+
+    finishRedirectLogin();
+    return () => { cancelled = true; };
+  }, [completeGoogleLogin]);
 
   const signUpWithEmail = useCallback(async (email, password, nome, role = 'cliente', extraData = {}) => {
     let resolveBootstrap = null;
@@ -774,7 +825,7 @@ export function AuthProvider({ children }) {
           nome,
           email,
           telefone: extraData?.telefone || '',
-          nomeEstetica: extraData.nomeEstetica || (role === 'admin' ? nome : ''),
+          nomeEstetica: extraData.nomeEstetica || '',
           endereco: extraData.endereco || ''
         });
         resolveBootstrap(finalUser);
@@ -970,8 +1021,9 @@ export function AuthProvider({ children }) {
     firebaseBootstrapMissingKeys,
     firebaseBootstrapHealthy,
     authFailsafe,
+    googleAuthError,
     recoverAdminEstablishmentMissing
-  }), [user, establishment, loading, loginWithGoogle, signUpWithEmail, signInWithEmail, logout, updateUserPassword, resetPassword, changePassword, recoverAdminEstablishmentMissing]);
+  }), [user, establishment, loading, loginWithGoogle, signUpWithEmail, signInWithEmail, logout, updateUserPassword, resetPassword, changePassword, googleAuthError, recoverAdminEstablishmentMissing]);
 
   if (!firebaseBootstrapHealthy) {
     return <FirebaseConfigMissingScreen />;

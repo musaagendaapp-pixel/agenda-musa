@@ -21,12 +21,17 @@ import {
 import { exportCsv } from '../../../../utils/csv';
 
 export default function FinancasSection({
-  view, hasAccess, userPlan, user, establishment, allProfessionals, team,
+  view, hasAccess, userPlan, user, establishment, allProfessionals,
   financeMode, setFinanceMode, setIsExpenseModalOpen, setView, loadFinanceData, financeLoading,
   financeFilter, setPeriod, financeTransactions, handleMarkAsPaid,
   expenses, setExpenseToDelete, setTeamSelectedProfessionalId,
   teamSelectedProfessionalId
 }) {
+
+  const formatCurrency = (value) => new Intl.NumberFormat('pt-BR', {
+    style: 'currency',
+    currency: 'BRL'
+  }).format(Number(value || 0));
 
   const paymentLabel = (method) => {
     const m = String(method || 'pix').toLowerCase();
@@ -38,12 +43,27 @@ export default function FinancasSection({
   };
 
   const txDate = (t) => {
-    const raw = t.date || t.createdAt || t.data || t.data_pagamento;
+    const raw = t.payment_received_at || t.completed_at || t.createdAt || t.date || t.data || t.data_pagamento;
     if (!raw) return null;
     if (typeof raw.toDate === 'function') return raw.toDate();
     if (raw instanceof Date) return raw;
     const d = new Date(raw);
     return isNaN(d.getTime()) ? null : d;
+  };
+
+  const professionalDisplayName = (transaction) => {
+    const stored = String(transaction?.professional_nome || '').trim();
+    const genericOwner = transaction?.professional_id === 'owner'
+      && (!stored || ['profissional', 'profissional principal', 'especialista principal'].includes(stored.toLowerCase()));
+    if (genericOwner) {
+      return establishment?.professionalName || establishment?.nome || establishment?.name || 'Dona da estética';
+    }
+    return stored || 'Profissional';
+  };
+
+  const commissionStatusLabel = (transaction) => {
+    if (transaction?.professional_id === 'owner' || transaction?.commission_status === 'not_applicable') return 'Não se aplica';
+    return (transaction?.commission_status || transaction?.status) === 'paid' ? 'Pago' : 'Pendente';
   };
 
   const handleExportCsv = () => {
@@ -388,15 +408,15 @@ export default function FinancasSection({
                         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mt-6">
                           <div className="p-5 rounded-[2rem] bg-slate-50 border border-slate-100">
                             <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Bruto Faturado</p>
-                            <p className="text-2xl font-black text-slate-900 mt-2">R$ {revenue.toFixed(2)}</p>
+                            <p className="text-2xl font-black text-slate-900 mt-2">{formatCurrency(revenue)}</p>
                           </div>
                           <div className="p-5 rounded-[2rem] bg-emerald-50 border border-emerald-100">
                             <p className="text-[10px] font-black text-emerald-600 uppercase tracking-widest">Já Recebeu</p>
-                            <p className="text-2xl font-black text-emerald-700 mt-2">R$ {received.toFixed(2)}</p>
+                            <p className="text-2xl font-black text-emerald-700 mt-2">{formatCurrency(received)}</p>
                           </div>
                           <div className="p-5 rounded-[2rem] bg-amber-50 border border-amber-100">
                             <p className="text-[10px] font-black text-amber-600 uppercase tracking-widest">Pendente</p>
-                            <p className="text-2xl font-black text-amber-700 mt-2">R$ {pending.toFixed(2)}</p>
+                            <p className="text-2xl font-black text-amber-700 mt-2">{formatCurrency(pending)}</p>
                           </div>
                         </div>
                       </div>
@@ -431,14 +451,14 @@ export default function FinancasSection({
                               <div className="w-3 h-3 bg-emerald-500 rounded-full" />
                               <div>
                                 <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Recebido</p>
-                                <p className="text-sm font-black text-slate-900">R$ {received.toFixed(2)}</p>
+                                <p className="text-sm font-black text-slate-900">{formatCurrency(received)}</p>
                               </div>
                             </div>
                             <div className="flex items-center gap-3">
                               <div className="w-3 h-3 bg-amber-400 rounded-full" />
                               <div>
                                 <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Pendente</p>
-                                <p className="text-sm font-black text-slate-900">R$ {pending.toFixed(2)}</p>
+                                <p className="text-sm font-black text-slate-900">{formatCurrency(pending)}</p>
                               </div>
                             </div>
                           </div>
@@ -557,23 +577,25 @@ export default function FinancasSection({
                                     </span>
                                   </td>
                                   <td className="px-6 py-4 text-right">
-                                    <p className="text-xs font-black text-slate-900">R$ {transaction.total_value?.toFixed(2)}</p>
+                                    <p className="text-xs font-black text-slate-900">{formatCurrency(transaction.total_value)}</p>
                                   </td>
                                   <td className="px-6 py-4 text-right">
-                                    <p className="text-xs font-black text-pink-600">R$ {transaction.commission_value?.toFixed(2)}</p>
+                                    <p className="text-xs font-black text-pink-600">{formatCurrency(transaction.commission_value)}</p>
                                   </td>
                                   <td className="px-6 py-4 text-center">
                                     <span className={`px-3 py-1 rounded-full text-[9px] font-black uppercase tracking-widest ${
-                                      transaction.status === 'paid' 
-                                        ? 'bg-emerald-100 text-emerald-600' 
-                                        : 'bg-amber-100 text-amber-600'
+                                      commissionStatusLabel(transaction) === 'Não se aplica'
+                                        ? 'bg-slate-100 text-slate-500'
+                                        : commissionStatusLabel(transaction) === 'Pago'
+                                          ? 'bg-emerald-100 text-emerald-600'
+                                          : 'bg-amber-100 text-amber-600'
                                     }`}>
-                                      {transaction.status === 'paid' ? 'Pago' : 'Pendente'}
+                                      {commissionStatusLabel(transaction)}
                                     </span>
                                   </td>
                                   {view === 'financas' && (
                                     <td className="px-6 py-4 text-right">
-                                      {transaction.status !== 'paid' && (
+                                      {transaction.professional_id !== 'owner' && commissionStatusLabel(transaction) === 'Pendente' && (
                                         <button
                                           onClick={() => handleMarkAsPaid(transaction.id)}
                                           className="p-2 bg-pink-50 text-pink-600 rounded-xl hover:bg-pink-600 hover:text-white transition-all shadow-sm"
@@ -625,57 +647,77 @@ export default function FinancasSection({
         ) : (
           <>
             {/* Cards de Resumo Financeiro */}
-            <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-5 gap-4">
               {(() => {
                 const filtered = financeTransactions.filter(t => 
                   financeFilter.professionalId === 'all' || t.professional_id === financeFilter.professionalId
                 );
                 const totalRevenue = filtered.reduce((sum, t) => sum + Number(t.total_value || 0), 0);
+                const receivedRevenue = filtered
+                  .filter(t => (t.payment_status || 'paid') === 'paid')
+                  .reduce((sum, t) => sum + Number(t.total_value || 0), 0);
+                const pendingRevenue = filtered
+                  .filter(t => t.payment_status === 'pending')
+                  .reduce((sum, t) => sum + Number(t.total_value || 0), 0);
                 const totalExpenses = expenses.reduce((sum, e) => sum + Number(e.value || 0), 0);
                 const pendingCommissions = filtered
-                  .filter(t => t.status !== 'paid')
+                  .filter(t => (t.commission_status || t.status) !== 'paid')
                   .reduce((sum, t) => sum + Number(t.commission_value || 0), 0);
-                const netProfit = totalRevenue - filtered.reduce((sum, t) => sum + Number(t.commission_value || 0), 0) - totalExpenses;
+                const paidCommissions = filtered
+                  .filter(t => (t.commission_status || t.status) === 'paid')
+                  .reduce((sum, t) => sum + Number(t.commission_value || 0), 0);
+                const availableBalance = receivedRevenue - paidCommissions - totalExpenses;
 
                 return (
                   <>
-                    <div className="bg-white p-6 rounded-[2.5rem] border-2 border-slate-50 shadow-sm flex items-center gap-4">
-                      <div className="w-12 h-12 bg-emerald-50 text-emerald-600 rounded-2xl flex items-center justify-center">
+                    <div className="bg-white p-4 2xl:p-5 min-h-32 rounded-[2rem] border-2 border-slate-50 shadow-sm flex items-center gap-3 overflow-hidden">
+                      <div className="w-11 h-11 shrink-0 bg-emerald-50 text-emerald-600 rounded-2xl flex items-center justify-center">
                         <DollarSign size={24} />
                       </div>
-                      <div>
-                        <p className="text-[10px] font-black text-gray-400 uppercase tracking-widest">Faturamento Bruto</p>
-                        <h3 className="text-2xl font-black text-gray-800">R$ {totalRevenue.toFixed(2)}</h3>
+                      <div className="min-w-0">
+                        <p className="text-[10px] font-black text-gray-400 uppercase tracking-widest">Recebido</p>
+                        <h3 className="text-lg 2xl:text-xl font-black text-gray-800 tracking-tight whitespace-nowrap">{formatCurrency(receivedRevenue)}</h3>
                       </div>
                     </div>
 
-                    <div className="bg-white p-6 rounded-[2.5rem] border-2 border-slate-50 shadow-sm flex items-center gap-4">
-                      <div className="w-12 h-12 bg-rose-50 text-rose-600 rounded-2xl flex items-center justify-center">
+                    <div className="bg-white p-4 2xl:p-5 min-h-32 rounded-[2rem] border-2 border-slate-50 shadow-sm flex items-center gap-3 overflow-hidden">
+                      <div className="w-11 h-11 shrink-0 bg-amber-50 text-amber-600 rounded-2xl flex items-center justify-center">
+                        <Clock size={24} />
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-[10px] font-black text-gray-400 uppercase tracking-widest">A receber</p>
+                        <h3 className="text-lg 2xl:text-xl font-black text-gray-800 tracking-tight whitespace-nowrap">{formatCurrency(pendingRevenue)}</h3>
+                        <p className="text-[9px] font-bold text-gray-400 whitespace-nowrap">Vendido: {formatCurrency(totalRevenue)}</p>
+                      </div>
+                    </div>
+
+                    <div className="bg-white p-4 2xl:p-5 min-h-32 rounded-[2rem] border-2 border-slate-50 shadow-sm flex items-center gap-3 overflow-hidden">
+                      <div className="w-11 h-11 shrink-0 bg-rose-50 text-rose-600 rounded-2xl flex items-center justify-center">
                         <LogOut size={24} className="rotate-180" />
                       </div>
-                      <div>
+                      <div className="min-w-0">
                         <p className="text-[10px] font-black text-gray-400 uppercase tracking-widest">Despesas</p>
-                        <h3 className="text-2xl font-black text-gray-800">R$ {totalExpenses.toFixed(2)}</h3>
+                        <h3 className="text-lg 2xl:text-xl font-black text-gray-800 tracking-tight whitespace-nowrap">{formatCurrency(totalExpenses)}</h3>
                       </div>
                     </div>
 
-                    <div className="bg-white p-6 rounded-[2.5rem] border-2 border-slate-50 shadow-sm flex items-center gap-4">
-                      <div className="w-12 h-12 bg-amber-50 text-amber-600 rounded-2xl flex items-center justify-center">
+                    <div className="bg-white p-4 2xl:p-5 min-h-32 rounded-[2rem] border-2 border-slate-50 shadow-sm flex items-center gap-3 overflow-hidden">
+                      <div className="w-11 h-11 shrink-0 bg-amber-50 text-amber-600 rounded-2xl flex items-center justify-center">
                         <Percent size={24} />
                       </div>
-                      <div>
+                      <div className="min-w-0">
                         <p className="text-[10px] font-black text-gray-400 uppercase tracking-widest">Comissões Pendentes</p>
-                        <h3 className="text-2xl font-black text-gray-800">R$ {pendingCommissions.toFixed(2)}</h3>
+                        <h3 className="text-lg 2xl:text-xl font-black text-gray-800 tracking-tight whitespace-nowrap">{formatCurrency(pendingCommissions)}</h3>
                       </div>
                     </div>
 
-                    <div className="bg-slate-900 p-6 rounded-[2.5rem] border-2 border-slate-800 shadow-xl flex items-center gap-4">
-                      <div className="w-12 h-12 bg-white/10 text-white rounded-2xl flex items-center justify-center">
+                    <div className={`${availableBalance < 0 ? 'bg-gradient-to-br from-slate-900 to-rose-950 border-rose-900/40' : 'bg-slate-900 border-slate-800'} p-4 2xl:p-5 min-h-32 rounded-[2rem] border-2 shadow-xl flex items-center gap-3 overflow-hidden`}>
+                      <div className={`w-11 h-11 shrink-0 ${availableBalance < 0 ? 'bg-rose-500/15 text-rose-200' : 'bg-white/10 text-white'} rounded-2xl flex items-center justify-center`}>
                         <TrendingUp size={24} />
                       </div>
-                      <div>
-                        <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Lucro Real</p>
-                        <h3 className="text-2xl font-black text-white">R$ {netProfit.toFixed(2)}</h3>
+                      <div className="min-w-0">
+                        <p className={`text-[10px] font-black ${availableBalance < 0 ? 'text-rose-200' : 'text-slate-400'} uppercase tracking-widest`}>{availableBalance < 0 ? 'Saldo negativo' : 'Saldo disponível'}</p>
+                        <h3 className="text-lg 2xl:text-xl font-black text-white tracking-tight whitespace-nowrap">{formatCurrency(availableBalance)}</h3>
                       </div>
                     </div>
                   </>
@@ -684,7 +726,7 @@ export default function FinancasSection({
             </div>
 
         {/* Botões de Período Arredondados abaixo do Saldo */}
-        <div className="flex flex-wrap items-center gap-2 bg-gray-50/50 p-2 rounded-[2rem] border border-gray-100 w-fit">
+        <div className="flex flex-wrap items-center gap-2 bg-gray-50/50 p-2 rounded-[2rem] border border-gray-100 w-full sm:w-fit">
           {[
             { id: 'today', label: 'Hoje', icon: <Clock size={12} /> },
             { id: 'week', label: 'Últimos 7 dias', icon: <Calendar size={12} /> },
@@ -696,7 +738,7 @@ export default function FinancasSection({
               <button
                 key={p.id}
                 onClick={() => setPeriod(p.id)}
-                className={`flex items-center gap-2 px-5 py-2.5 rounded-full text-[10px] font-black uppercase tracking-widest transition-all active:scale-95 ${
+                className={`flex-1 sm:flex-none justify-center flex items-center gap-1.5 px-3 sm:px-5 py-2.5 rounded-full text-[9px] sm:text-[10px] font-black uppercase tracking-wider sm:tracking-widest transition-all active:scale-95 ${
                   isActive 
                   ? 'bg-slate-900 text-white shadow-lg shadow-slate-200' 
                   : 'bg-white text-slate-500 hover:text-slate-900 border border-slate-100 shadow-sm'
@@ -725,7 +767,9 @@ export default function FinancasSection({
                 );
 
                 filteredTransactions.forEach(t => {
-                  const dateStr = format(t.date?.toDate ? t.date.toDate() : new Date(t.date), 'dd/MM');
+                  const completedDate = txDate(t);
+                  if (!completedDate) return;
+                  const dateStr = format(completedDate, 'dd/MM');
                   dailyData[dateStr] = (dailyData[dateStr] || 0) + Number(t.total_value || 0);
                 });
                 
@@ -745,7 +789,7 @@ export default function FinancasSection({
                     <div key={label} className="flex flex-col items-center gap-4 group relative min-w-[40px] sm:min-w-[60px] h-full justify-end">
                       {/* Valor fixo sobre a barra (sempre visível ou no hover) */}
                       <div className="absolute -top-12 left-1/2 -translate-x-1/2 bg-slate-900 text-white text-[10px] font-black px-3 py-2 rounded-xl opacity-0 group-hover:opacity-100 transition-all scale-75 group-hover:scale-100 whitespace-nowrap z-20 shadow-xl pointer-events-none border border-slate-700">
-                        R$ {value.toFixed(2)}
+                        {formatCurrency(value)}
                         <div className="absolute -bottom-1 left-1/2 -translate-x-1/2 w-2 h-2 bg-slate-900 rotate-45" />
                       </div>
 
@@ -816,8 +860,8 @@ export default function FinancasSection({
                 ) : (() => {
                   const todayTransactions = financeTransactions
                     .filter(t => {
-                      const tDate = t.date?.toDate ? t.date.toDate() : new Date(t.date);
-                      const isToday = isSameDay(tDate, new Date());
+                      const completedDate = txDate(t);
+                      const isToday = completedDate ? isSameDay(completedDate, new Date()) : false;
                       const matchesProf = financeFilter.professionalId === 'all' || t.professional_id === financeFilter.professionalId;
                       return isToday && matchesProf;
                     });
@@ -833,19 +877,19 @@ export default function FinancasSection({
                       <tr key={transaction.id} className="hover:bg-slate-50 transition-colors">
                         <td className="px-6 py-4">
                           <p className="text-xs font-bold text-slate-700">
-                            {transaction.date?.toDate ? format(transaction.date.toDate(), "dd/MM") : '--/--'}
+                            {txDate(transaction) ? format(txDate(transaction), "dd/MM") : '--/--'}
                           </p>
                           <p className="text-[9px] text-slate-400 font-medium">
-                            {transaction.date?.toDate ? format(transaction.date.toDate(), "HH:mm") : '--:--'}
+                            {txDate(transaction) ? format(txDate(transaction), "HH:mm") : '--:--'}
                           </p>
                         </td>
                         <td className="px-6 py-4">
                           <p className="text-xs font-bold text-slate-900">{transaction.user_nome}</p>
                         </td>
                         <td className="px-6 py-4">
-                          <p className="text-xs font-bold text-slate-700">{transaction.professional_nome}</p>
+                          <p className="text-xs font-bold text-slate-700">{professionalDisplayName(transaction)}</p>
                           <p className="text-[9px] text-pink-500 font-black uppercase tracking-tighter">
-                            {transaction.commission_percentage}%
+                            {transaction.professional_id === 'owner' ? 'Sem comissão' : `${transaction.commission_percentage}%`}
                           </p>
                         </td>
                         <td className="px-6 py-4">
@@ -857,22 +901,24 @@ export default function FinancasSection({
                           </span>
                         </td>
                         <td className="px-6 py-4 text-right">
-                          <p className="text-xs font-black text-slate-900">R$ {transaction.total_value?.toFixed(2)}</p>
+                          <p className="text-xs font-black text-slate-900">{formatCurrency(transaction.total_value)}</p>
                         </td>
                         <td className="px-6 py-4 text-right">
-                          <p className="text-xs font-black text-pink-600">R$ {transaction.commission_value?.toFixed(2)}</p>
+                          <p className="text-xs font-black text-pink-600">{formatCurrency(transaction.commission_value)}</p>
                         </td>
                         <td className="px-6 py-4 text-center">
                           <span className={`px-3 py-1 rounded-full text-[9px] font-black uppercase tracking-widest ${
-                            transaction.status === 'paid' 
-                              ? 'bg-emerald-100 text-emerald-600' 
-                              : 'bg-amber-100 text-amber-600'
+                            commissionStatusLabel(transaction) === 'Não se aplica'
+                              ? 'bg-slate-100 text-slate-500'
+                              : commissionStatusLabel(transaction) === 'Pago'
+                                ? 'bg-emerald-100 text-emerald-600'
+                                : 'bg-amber-100 text-amber-600'
                           }`}>
-                            {transaction.status === 'paid' ? 'Pago' : 'Pendente'}
+                            {commissionStatusLabel(transaction)}
                           </span>
                         </td>
                         <td className="px-6 py-4 text-right">
-                          {transaction.status !== 'paid' && (
+                          {transaction.professional_id !== 'owner' && commissionStatusLabel(transaction) === 'Pendente' && (
                             <button
                               onClick={() => handleMarkAsPaid(transaction.id)}
                               className="p-2 bg-pink-50 text-pink-600 rounded-xl hover:bg-pink-600 hover:text-white transition-all shadow-sm"
@@ -926,7 +972,7 @@ export default function FinancasSection({
                         </span>
                       </td>
                       <td className="px-6 py-4 text-right">
-                        <p className="text-xs font-black text-rose-600">R$ {Number(expense.value).toFixed(2)}</p>
+                        <p className="text-xs font-black text-rose-600">{formatCurrency(expense.value)}</p>
                       </td>
                       <td className="px-6 py-4 text-right">
                         <button

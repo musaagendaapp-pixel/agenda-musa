@@ -1,9 +1,7 @@
 import React from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
 import { Menu, X, Bell } from 'lucide-react';
 import SidebarContent from './SidebarContent';
 import { 
-  Home, 
   Calendar, 
   Store, 
   DollarSign, 
@@ -16,11 +14,18 @@ import {
   ClipboardList
 } from 'lucide-react';
 
-export const MobileTopbar = ({ onMenuClick, title, onNotificationsClick, hasUnreadNotifications }) => (
+export const MobileTopbar = ({ onMenuClick, title, onNotificationsClick, hasUnreadNotifications, menuOpen = false }) => (
   <header className="md:hidden flex items-center justify-between px-6 py-4 bg-white border-b-2 border-pink-200 sticky top-0 z-40 shadow-sm">
     <div className="flex items-center gap-4">
       <button 
-        onClick={onMenuClick}
+        type="button"
+        onClick={(event) => {
+          event.stopPropagation();
+          onMenuClick();
+        }}
+        aria-label="Abrir menu"
+        aria-controls="mobile-admin-menu"
+        aria-expanded={menuOpen}
         className="p-2 -ml-2 text-gray-500 hover:text-pink-600 transition-colors"
       >
         <Menu size={24} />
@@ -31,7 +36,9 @@ export const MobileTopbar = ({ onMenuClick, title, onNotificationsClick, hasUnre
     </div>
 
     <button 
+      type="button"
       onClick={onNotificationsClick}
+      aria-label="Notificações"
       className={`p-2 rounded-xl transition-all relative ${hasUnreadNotifications ? 'text-pink-600' : 'text-gray-400'}`}
     >
       <Bell size={24} fill={hasUnreadNotifications ? "currentColor" : "none"} />
@@ -59,28 +66,21 @@ const menuItems = [
 ];
 
 export const MobileDrawer = ({ isOpen, onClose, ...sidebarProps }) => (
-  <AnimatePresence>
-    {isOpen && (
-      <>
-        {/* Overlay */}
-        <motion.div
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
+  <div className={`md:hidden ${isOpen ? '' : 'pointer-events-none'}`} aria-hidden={!isOpen}>
+        <div
           onClick={onClose}
-          className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-[60] md:hidden"
+          className={`fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-[60] transition-opacity duration-200 ${isOpen ? 'opacity-100' : 'opacity-0'}`}
         />
-        
-        {/* Drawer */}
-        <motion.div
-          initial={{ x: '-100%' }}
-          animate={{ x: 0 }}
-          exit={{ x: '-100%' }}
-          transition={{ type: 'spring', damping: 25, stiffness: 200 }}
-          className="fixed inset-y-0 left-0 w-[280px] bg-white z-[70] md:hidden shadow-2xl overflow-hidden"
+
+        <aside
+          id="mobile-admin-menu"
+          aria-label="Menu administrativo"
+          className={`fixed inset-y-0 left-0 w-[280px] bg-white z-[70] shadow-2xl overflow-hidden transition-transform duration-200 ease-out ${isOpen ? 'translate-x-0' : '-translate-x-full'}`}
         >
           <button 
+            type="button"
             onClick={onClose}
+            aria-label="Fechar menu"
             className="absolute top-4 right-4 p-2 text-gray-400 hover:text-pink-600 z-10 transition-colors"
           >
             <X size={20} />
@@ -94,8 +94,6 @@ export const MobileDrawer = ({ isOpen, onClose, ...sidebarProps }) => (
           }}>
             <SidebarContent menuItems={menuItems} {...sidebarProps} />
           </div>
-        </motion.div>
-      </>
-    )}
-  </AnimatePresence>
+        </aside>
+  </div>
 );

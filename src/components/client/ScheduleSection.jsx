@@ -14,6 +14,7 @@ import {
   isSameDay,
   isSameMonth,
   isToday,
+  isBefore,
   startOfMonth,
   startOfWeek,
   subMonths
@@ -35,6 +36,8 @@ export default function ScheduleSection({
   checkDayAvailability
 }) {
   const monthStart = startOfMonth(currentMonth);
+  const currentMonthStart = startOfMonth(new Date());
+  const canGoToPreviousMonth = !isBefore(subMonths(currentMonth, 1), currentMonthStart);
   const monthEnd = endOfMonth(monthStart);
   const calendarDays = eachDayOfInterval({
     start: startOfWeek(monthStart),
@@ -94,8 +97,9 @@ export default function ScheduleSection({
             <div className="flex items-center gap-2">
               <button
                 type="button"
+                disabled={!canGoToPreviousMonth}
                 onClick={() => setCurrentMonth(subMonths(currentMonth, 1))}
-                className="flex h-10 w-10 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-700 transition-colors hover:border-pink-200 hover:text-pink-600"
+                className="flex h-10 w-10 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-700 transition-colors hover:border-pink-200 hover:text-pink-600 disabled:cursor-not-allowed disabled:opacity-35"
               >
                 <ChevronLeft size={18} />
               </button>
@@ -125,11 +129,13 @@ export default function ScheduleSection({
                 <button
                   key={day.toISOString()}
                   type="button"
-                  disabled={!isCurrentMonth}
+                  disabled={!hasAvailability}
                   onClick={() => setSelectedDate(day)}
                   className={`relative aspect-square rounded-2xl text-sm font-semibold transition-all ${
                     !isCurrentMonth
                       ? 'cursor-not-allowed text-transparent'
+                      : !hasAvailability
+                        ? 'cursor-not-allowed border border-slate-100 bg-slate-50 text-slate-300'
                       : isSelected
                         ? 'bg-slate-950 text-white shadow-lg shadow-slate-300/40'
                         : hasAvailability
@@ -175,7 +181,7 @@ export default function ScheduleSection({
           ) : (
             <div className="mt-5 rounded-[1.5rem] border border-dashed border-slate-200 bg-slate-50 px-5 py-10 text-center">
               <p className="text-sm leading-6 text-slate-500">
-                Nao encontramos horarios livres nessa data. Escolha outro dia ou fale direto com a estetica.
+                Não encontramos horários livres nessa data. Escolha outro dia ou fale diretamente com a estética.
               </p>
             </div>
           )}

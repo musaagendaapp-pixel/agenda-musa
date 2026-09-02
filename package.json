@@ -10,38 +10,51 @@
     "preview": "vite preview",
     "test": "vitest",
     "test:run": "vitest run",
+    "test:rules": "npx firebase-tools emulators:exec --only auth,firestore --project musa-rules-test \"vitest run tests/firestore.rules.test.js\"",
     "test:ui": "vitest --ui",
+    "verify:release": "npm run test:run && npm run build",
     "backup:firestore": "node scripts/backup-firestore.cjs",
-    "restore:firestore": "node scripts/restore-firestore.cjs"
+    "restore:firestore": "node scripts/restore-firestore.cjs",
+    "backfill:public-professionals": "node scripts/backfill-public-professionals.cjs",
+    "backfill:public-establishments": "node scripts/backfill-public-establishments.cjs",
+    "backfill:appointment-professionals": "node scripts/backfill-appointment-professionals.cjs"
   },
   "dependencies": {
-    "@supabase/supabase-js": "^2.105.4",
+    "@supabase/supabase-js": "^2.112.4",
     "date-fns": "^3.6.0",
-    "firebase": "^10.11.1",
+    "firebase": "^12.18.0",
     "framer-motion": "^11.0.0",
     "html2canvas": "^1.4.1",
     "jspdf": "^4.2.1",
+    "leaflet": "^1.9.4",
     "lucide-react": "^0.378.0",
-    "nanoid": "^5.1.11",
+    "nanoid": "^5.1.16",
     "react": "^18.2.0",
     "react-dom": "^18.2.0",
-    "react-router-dom": "^6.23.0",
+    "react-router-dom": "^7.18.2",
     "react-signature-canvas": "^1.1.0-alpha.2"
   },
   "devDependencies": {
+    "@firebase/rules-unit-testing": "^5.0.2",
     "@types/react": "^18.2.66",
     "@types/react-dom": "^18.2.22",
-    "@vitejs/plugin-react": "^4.2.1",
+    "@vitejs/plugin-react": "^5.2.0",
     "autoprefixer": "^10.4.19",
     "eslint": "^8.57.0",
     "eslint-plugin-react": "^7.34.1",
     "eslint-plugin-react-hooks": "^4.6.0",
     "eslint-plugin-react-refresh": "^0.4.6",
-    "firebase-admin": "^13.10.0",
+    "firebase-admin": "^14.3.0",
     "postcss": "^8.4.38",
     "tailwindcss": "^3.4.3",
-    "vite": "^5.2.0",
-    "vite-plugin-pwa": "^0.20.0",
-    "vitest": "^4.1.10"
+    "vite": "^7.3.6",
+    "vite-plugin-pwa": "^1.3.0",
+    "vitest": "^4.1.11"
+  },
+  "overrides": {
+    "uuid": "^11.1.1",
+    "gaxios": "^7.3.1",
+    "retry-request": "^8.0.4",
+    "teeny-request": "^10.1.4"
   }
 }

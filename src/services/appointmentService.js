@@ -5,7 +5,6 @@ import {
   query, 
   where, 
   getDocs, 
-  addDoc, 
   Timestamp, 
   doc, 
   updateDoc,
@@ -15,11 +14,8 @@ import {
 import { 
   format, 
   addMinutes, 
-  isAfter, 
   startOfDay, 
-  endOfDay, 
-  parseISO, 
-  isSameMinute 
+  endOfDay
 } from 'date-fns';
 import { enUS } from 'date-fns/locale';
 import {
@@ -30,6 +26,7 @@ import {
   normalizeStatus as engineNormalizeStatus,
   APPOINTMENT_STATUS,
   BLOCKED_STATUSES,
+  filterSlotsWithCustomerConflicts,
 } from './appointmentEngine';
 
 // Re-exporta helpers para manter retrocompatibilidade com arquivos antigos
@@ -50,7 +47,7 @@ export const getMultiProfessionalAvailableSlots = async (date, serviceAssignment
   if (!establishmentId || !serviceAssignments.length) return [];
 
   try {
-    const establishmentRef = doc(db, 'establishments', establishmentId);
+    const establishmentRef = doc(db, 'public_establishments', establishmentId);
     const establishmentSnap = await getDoc(establishmentRef);
     if (!establishmentSnap.exists()) return [];
 
@@ -72,29 +69,47 @@ export const getMultiProfessionalAvailableSlots = async (date, serviceAssignment
       if (profId === 'owner') {
         professionalsBreakTime['owner'] = establishment.settings?.owner_breaks || null;
       } else {
-        const profDoc = await getDoc(doc(db, "professionals", profId));
+        const profDoc = await getDoc(doc(db, "public_professionals", profId));
         if (profDoc.exists()) {
           professionalsBreakTime[profId] = profDoc.data().break_time || null;
         }
       }
     }
 
-    // --- Busca agendamentos ATIVOS do dia com filtro no índice composto (C6)
+    // A coleção de agendamentos é privada. A função retorna apenas intervalos
+    // ocupados, sem expor nome, telefone ou qualquer dado de outra cliente.
     let allDayApps = [];
+    let customerDayApps = [];
     try {
-      const qAllDay = query(
-        collection(db, "appointments"),
-        where("establishment_id", "==", establishmentId),
-        where("start_time", ">=", Timestamp.fromDate(dayStart)),
-        where("start_time", "<=", Timestamp.fromDate(dayEnd))
-      );
-      const allDaySnap = await getDocs(qAllDay);
-      allDayApps = allDaySnap.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+      const availabilityResult = await callFunction('getBusySlotsCallable', {
+        establishmentId,
+        date: dayStart.toISOString(),
+        professionalIds: uniqueProfessionalIds,
+      });
+      allDayApps = (availabilityResult?.data?.busySlots || []).map((slot, index) => ({
+        id: `busy-${index}`,
+        professional_id: normalizeProfId(slot.professionalId),
+        start_time: slot.start,
+        end_time: slot.end,
+        status: APPOINTMENT_STATUS.SCHEDULED,
+      }));
+
+      // Além da ocupação das profissionais, a cliente não pode manter dois
+      // atendimentos simultâneos, ainda que sejam com pessoas diferentes.
+      const customerId = getAuth().currentUser?.uid;
+      if (customerId) {
+        const ownAppointmentsQuery = query(
+          collection(db, "appointments"),
+          where("establishment_id", "==", establishmentId),
+          where("user_id", "==", customerId),
+          where("start_time", ">=", Timestamp.fromDate(dayStart)),
+          where("start_time", "<=", Timestamp.fromDate(dayEnd))
+        );
+        const ownAppointmentsSnap = await getDocs(ownAppointmentsQuery);
+        customerDayApps = ownAppointmentsSnap.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+      }
     } catch (err) {
-      if (err.code === 'permission-denied') {
-        console.warn("Acesso restrito (non-staff). Validação final na createAppointment.");
-        allDayApps = [];
-      } else if (err.code === 'failed-precondition') {
+      if (err.code === 'failed-precondition') {
         console.warn("[appointmentService] Índice composto (establishment_id + start_time) não criado ainda.");
         throw new Error("Sistema em atualização. Aguarde 1 minuto e recarregue. (Criando índices do banco de dados).");
       } else {
@@ -111,7 +126,10 @@ export const getMultiProfessionalAvailableSlots = async (date, serviceAssignment
       professionalsBreakTime,
     });
 
-    return slots;
+    return filterSlotsWithCustomerConflicts(slots, Number(serviceAssignments.reduce(
+      (sum, assignment) => sum + Number(assignment.service?.duracao || 0),
+      0
+    )), customerDayApps);
   } catch (error) {
     console.error("ERRO NO MOTOR SEQUENCIAL:", error);
     return [];
@@ -333,7 +351,7 @@ export const createAppointment = async (appointmentData) => {
 export const getSettings = async (establishmentId) => {
   if (!establishmentId) return { horario_inicio: "08:00", horario_fim: "18:00" };
   try {
-    const establishmentRef = doc(db, 'establishments', establishmentId);
+  const establishmentRef = doc(db, 'public_establishments', establishmentId);
     const establishmentSnap = await getDoc(establishmentRef);
     if (establishmentSnap.exists()) {
       return establishmentSnap.data().settings || { horario_inicio: "08:00", horario_fim: "18:00" };

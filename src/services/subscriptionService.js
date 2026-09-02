@@ -1,11 +1,14 @@
-import { db, callFunction } from './firebase';
-import { doc, updateDoc, Timestamp } from 'firebase/firestore';
+import { auth, callFunction } from './firebase';
 
 /**
  * Serviço para gerenciar assinaturas e pagamentos via Mercado Pago
  */
 
-const DEFAULT_SUBSCRIPTION_API_URL = 'https://us-central1-estetica-f543c.cloudfunctions.net/createSubscriptionPreference';
+const firebaseProjectId = import.meta.env.VITE_FIREBASE_PROJECT_ID || 'estetica-f543c';
+// Cobrança é uma função HTTP publicada em us-central1. Ela não deve herdar
+// VITE_FUNCTIONS_REGION, usado pelos callables operacionais em southamerica-east1.
+const billingFunctionsRegion = import.meta.env.VITE_BILLING_FUNCTIONS_REGION || 'us-central1';
+const DEFAULT_SUBSCRIPTION_API_URL = `https://${billingFunctionsRegion}-${firebaseProjectId}.cloudfunctions.net/createSubscriptionPreference`;
 const SUBSCRIPTION_API_URL =
   import.meta.env.VITE_SUBSCRIPTION_API_URL || DEFAULT_SUBSCRIPTION_API_URL;
 
@@ -42,6 +45,20 @@ export const subscriptionService = {
     if (!sub) return { active: false, reason: 'no_subscription' };
 
     const now = new Date();
+    const graceMs = 3 * 24 * 60 * 60 * 1000;
+    const withGrace = (end) => {
+      if (!end || Number.isNaN(end.getTime())) return null;
+      const graceEnd = new Date(end.getTime() + graceMs);
+      if (end <= now && graceEnd > now) {
+        return {
+          active: true,
+          status: 'grace',
+          reason: 'payment_grace',
+          graceDaysRemaining: Math.max(1, Math.ceil((graceEnd - now) / (1000 * 60 * 60 * 24)))
+        };
+      }
+      return null;
+    };
 
     // 1. Verificar Trial
     if (sub.status === 'trial') {
@@ -53,6 +70,8 @@ export const subscriptionService = {
           daysRemaining: Math.ceil((trialEnd - now) / (1000 * 60 * 60 * 24)) 
         };
       }
+      const grace = withGrace(trialEnd);
+      if (grace) return grace;
       return { active: false, reason: 'trial_expired' };
     }
 
@@ -62,6 +81,8 @@ export const subscriptionService = {
       if (sub.current_period_end) {
         const periodEnd = sub.current_period_end?.toDate ? sub.current_period_end.toDate() : new Date(sub.current_period_end);
         if (periodEnd < now) {
+          const grace = withGrace(periodEnd);
+          if (grace) return grace;
           return { active: false, reason: 'expired' };
         }
       }
@@ -75,6 +96,12 @@ export const subscriptionService = {
       };
     }
 
+    if (sub.status === 'past_due' || sub.status === 'paused') {
+      const periodEnd = sub.current_period_end?.toDate ? sub.current_period_end.toDate() : new Date(sub.current_period_end);
+      const grace = withGrace(periodEnd);
+      if (grace) return grace;
+    }
+
     // 3. Caso contrário, inativa
     return { active: false, reason: sub.status || 'inactive' };
   },
@@ -82,21 +109,23 @@ export const subscriptionService = {
   /**
    * Gera a URL de pagamento do Mercado Pago (Checkout Pro)
    */
-  async createPaymentPreference(establishment, planId, customerEmail) {
+  async createPaymentPreference(establishment, planId) {
     const plan = this.PLANS[planId];
     if (!plan) throw new Error("Plano inválido");
 
     try {
+      const currentUser = auth?.currentUser;
+      if (!currentUser) throw new Error('Faça login como administradora para iniciar o pagamento.');
+      const idToken = await currentUser.getIdToken();
       const response = await fetch(SUBSCRIPTION_API_URL, {
         method: 'POST',
         headers: {
-          'Content-Type': 'application/json'
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${idToken}`
         },
         body: JSON.stringify({ 
           establishmentId: establishment.id, 
-          planId: planId,
-          customerEmail: customerEmail,
-          origin: window.location.origin // Envia a URL atual (localhost ou domínio real)
+          planId: planId
         })
       });
 
@@ -115,7 +144,7 @@ export const subscriptionService = {
 
       const payload = await response.json();
 
-      if (!payload?.init_point) {
+      if (!payload?.init_point && !payload?.updated) {
         throw new Error("A API de pagamento não retornou um link válido.");
       }
 

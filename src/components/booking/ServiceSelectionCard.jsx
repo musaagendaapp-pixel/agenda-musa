@@ -1,4 +1,4 @@
-import { Check, Clock3, CreditCard } from 'lucide-react';
+import { Check, Clock3 } from 'lucide-react';
 
 export default function ServiceSelectionCard({ service, isSelected, onSelect }) {
   const formatPrice = (price) =>

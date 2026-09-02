@@ -4,10 +4,8 @@ import {
   CheckCircle2, 
   Save, 
   X, 
-  ArrowRight,
   AlertCircle,
   FileText,
-  Layout,
   Star,
   PenTool,
   RotateCcw

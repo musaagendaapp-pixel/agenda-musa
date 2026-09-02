@@ -38,8 +38,22 @@ try {
 
 try {
   if (admin.apps.length === 0) {
-    admin.initializeApp();
-    console.log('[backup] 🔑 Admin SDK inicializado com GOOGLE_APPLICATION_CREDENTIALS');
+    const credentialsPath = process.env.GOOGLE_APPLICATION_CREDENTIALS;
+    if (!credentialsPath || !fs.existsSync(credentialsPath)) {
+      throw new Error('Arquivo de credencial não encontrado em GOOGLE_APPLICATION_CREDENTIALS.');
+    }
+    const serviceAccount = JSON.parse(fs.readFileSync(credentialsPath, 'utf8'));
+    if (serviceAccount.type !== 'service_account' || !serviceAccount.project_id || !serviceAccount.private_key) {
+      throw new Error('A credencial informada não é uma chave de conta de serviço válida.');
+    }
+    if (serviceAccount.project_id !== 'estetica-f543c') {
+      throw new Error(`A chave pertence ao projeto "${serviceAccount.project_id}", não ao projeto "estetica-f543c".`);
+    }
+    admin.initializeApp({
+      credential: admin.credential.cert(serviceAccount),
+      projectId: serviceAccount.project_id,
+    });
+    console.log(`[backup] 🔑 Admin SDK inicializado para o projeto ${serviceAccount.project_id}`);
   }
 } catch (e) {
   console.error(

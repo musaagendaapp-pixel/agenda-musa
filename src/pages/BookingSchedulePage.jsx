@@ -1,13 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams, useLocation } from 'react-router-dom';
-import { collection, getDocs, query, where, doc, getDoc } from 'firebase/firestore';
-import { addMinutes, format, isAfter, isSameDay, startOfDay } from 'date-fns';
+import { doc, getDoc } from 'firebase/firestore';
+import { format, isAfter, startOfDay } from 'date-fns';
 import { enUS } from 'date-fns/locale';
 import { CheckCircle2, Sparkles } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useAuth } from '../contexts/AuthContext';
 import { db } from '../services/firebase';
-import { createAppointment, getAvailableSlots, getMultiProfessionalAvailableSlots, getServices } from '../services/appointmentService';
+import { getAvailableSlots, getMultiProfessionalAvailableSlots, getServices } from '../services/appointmentService';
 import { getEstablishmentBySlug } from '../services/establishmentService';
 import ScheduleSection from '../components/client/ScheduleSection';
 
@@ -24,9 +24,9 @@ export default function BookingSchedulePage() {
   const [currentMonth, setCurrentMonth] = useState(new Date());
   const [loading, setLoading] = useState(true);
   const [loadingSlots, setLoadingSlots] = useState(false);
-  const [bookingSuccess, setBookingSuccess] = useState(false);
+  const [bookingSuccess] = useState(false);
   const [showLoginModal, setShowLoginModal] = useState(false);
-  const [professional, setProfessional] = useState(null);
+  const [, setProfessional] = useState(null);
 
   // Pega o ID do profissional da URL (fallback para agendamentos simples)
   const professionalId = useMemo(() => {
@@ -79,11 +79,6 @@ export default function BookingSchedulePage() {
     return selectedServices.reduce((acc, s) => acc + Number(s.preco || 0), 0);
   }, [selectedServices]);
 
-  const safeToDate = (dateObj) => {
-    if (!dateObj) return new Date();
-    if (dateObj.toDate) return dateObj.toDate();
-    return new Date(dateObj);
-  };
 
   useEffect(() => {
     async function loadInitialData() {
@@ -102,14 +97,14 @@ export default function BookingSchedulePage() {
 
         // Busca dados do profissional se houver um ID
         if (professionalId && professionalId !== 'owner') {
-          const profDoc = await getDoc(doc(db, "professionals", professionalId));
+          const profDoc = await getDoc(doc(db, "public_professionals", professionalId));
           if (profDoc.exists()) {
             setProfessional({ id: profDoc.id, ...profDoc.data() });
           }
         } else if (professionalId === 'owner') {
           setProfessional({
             id: 'owner',
-            nome: estData.nome || 'Profissional Principal',
+            nome: estData.professionalName || estData.professional_name || estData.nome || estData.name || 'Profissional Principal',
             cargo: 'Especialista Principal',
             isOwner: true
           });
@@ -157,6 +152,10 @@ export default function BookingSchedulePage() {
   const checkDayAvailability = (date) => {
     if (!establishment || selectedServices.length === 0) return false;
     if (isAfter(startOfDay(new Date()), startOfDay(date))) return false;
+    const advanceDays = Math.min(365, Math.max(1, Number(establishment.settings?.booking_advance_days || 60)));
+    const latestAllowedDate = new Date();
+    latestAllowedDate.setDate(latestAllowedDate.getDate() + advanceDays);
+    if (isAfter(startOfDay(date), startOfDay(latestAllowedDate))) return false;
 
     const availabilityRules = establishment.availability_rules;
     const dayName = format(date, 'eeee', { locale: enUS }).toLowerCase();
@@ -187,6 +186,15 @@ export default function BookingSchedulePage() {
   async function handleBook(slot) {
     if (!user) {
       setShowLoginModal(true);
+      return;
+    }
+
+    const isEstablishmentOwner = user.tipo === 'admin' && (
+      user.establishment_id === establishment?.id ||
+      establishment?.owner_id === user.uid
+    );
+    if (isEstablishmentOwner) {
+      alert('A dona não pode fazer um agendamento como cliente no próprio estabelecimento. Use a Agenda administrativa para criar um agendamento de teste ou manual.');
       return;
     }
 
@@ -228,6 +236,19 @@ export default function BookingSchedulePage() {
         >
           Voltar
         </button>
+      </div>
+    );
+  }
+
+  if (establishment?.accepting_bookings === false || establishment?.booking_status === 'suspended') {
+    return (
+      <div className="flex min-h-[60vh] flex-col items-center justify-center px-6 py-20 text-center">
+        <div className="flex h-20 w-20 items-center justify-center rounded-[1.75rem] bg-amber-50 text-amber-600">
+          <Sparkles size={38} />
+        </div>
+        <h2 className="mt-6 text-2xl font-black text-slate-900">Agendamentos temporariamente indisponíveis</h2>
+        <p className="mt-3 max-w-md font-medium leading-relaxed text-slate-500">Este estabelecimento não está recebendo novos agendamentos online no momento.</p>
+        <button onClick={() => navigate(`/${slug}`)} className="mt-7 rounded-2xl bg-slate-950 px-6 py-4 text-sm font-black text-white hover:bg-slate-800">Voltar ao minisite</button>
       </div>
     );
   }

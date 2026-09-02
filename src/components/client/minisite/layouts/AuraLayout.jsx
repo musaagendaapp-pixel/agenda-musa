@@ -3,7 +3,6 @@ import {
   MapPin, 
   Clock3, 
   Instagram, 
-  Phone, 
   Sparkles, 
   ShieldCheck, 
   Leaf, 
@@ -28,23 +27,6 @@ export default function AuraLayout({
   const displayServices = realServices && realServices.length > 0 
     ? realServices.slice(0, 4) 
     : [];
-
-  const containerVariants = {
-    hidden: { opacity: 0 },
-    visible: {
-      opacity: 1,
-      transition: { staggerChildren: 0.2 }
-    }
-  };
-
-  const itemVariants = {
-    hidden: { opacity: 0, y: 30 },
-    visible: { 
-      opacity: 1, 
-      y: 0, 
-      transition: { duration: 0.8, ease: [0.16, 1, 0.3, 1] } 
-    }
-  };
 
   // Cores personalizadas do layout Aura (Nude, Areia, Dourado)
   const auraColors = {
@@ -173,7 +155,7 @@ export default function AuraLayout({
                 <div className="flex gap-1">
                   {[...Array(t.stars)].map((_, i) => <Star key={i} size={14} fill="#C5A059" className="text-[#C5A059]" />)}
                 </div>
-                <p className="text-sm font-medium italic text-[#6B6359] leading-relaxed">"{t.text}"</p>
+                <p className="text-sm font-medium italic text-[#6B6359] leading-relaxed">&quot;{t.text}&quot;</p>
                 <div className="flex items-center gap-3 pt-2">
                   <div className="w-8 h-8 rounded-full bg-[#FDFBF7] flex items-center justify-center text-[10px] font-bold">
                     {t.name.charAt(0)}
